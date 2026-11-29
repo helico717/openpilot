@@ -1523,9 +1523,6 @@ class CarrotServ:
     msg.valid = True
     msg.carrotMan.activeCarrot = self.active_carrot
     msg.carrotMan.nRoadLimitSpeed = int(self.nRoadLimitSpeed)
-    road_sign, enforcement_sign = cluster_limits(self, time.monotonic())
-    msg.carrotMan.clusterRoadLimitKph = road_sign
-    msg.carrotMan.clusterEnforcementKph = enforcement_sign
     msg.carrotMan.remote = remote_ip
     msg.carrotMan.xSpdType = int(self.xSpdType)
     msg.carrotMan.xSpdLimit = int(self.xSpdLimit)
@@ -1572,6 +1569,12 @@ class CarrotServ:
 
     msg.carrotMan.leftSec = int(self.carrot_left_sec)
     pm.send('carrotMan', msg)
+
+    road_sign, enforcement_sign = cluster_limits(self, time.monotonic())
+    signs = messaging.new_message('id4ClusterLimits', valid=msg.valid)
+    signs.id4ClusterLimits.roadLimitKph = road_sign
+    signs.id4ClusterLimits.enforcementKph = enforcement_sign
+    pm.send('id4ClusterLimits', signs)
 
     inst = messaging.new_message('navInstructionCarrot', valid=False)
     if self.active_carrot > 1 and self.active_kisa_count <= 0:

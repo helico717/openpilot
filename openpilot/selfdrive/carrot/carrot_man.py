@@ -314,7 +314,7 @@ class CarrotMan:
       'selfdriveState', 'carControl', 'navRouteNavd', self.gps_location_service,
       'navInstruction', 'carrotNavi',
     ])
-    self.pm = messaging.PubMaster(['carrotMan', "navRoute", "navInstructionCarrot"])
+    self.pm = messaging.PubMaster(['carrotMan', 'id4ClusterLimits', "navRoute", "navInstructionCarrot"])
 
     self.carrot_serv = CarrotServ()
 

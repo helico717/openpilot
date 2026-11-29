@@ -49,8 +49,6 @@ struct CarrotMan @0x81c2f05a394cf4af {
 	positionMonoTime @34 : UInt64; # time of the fused/predicted position
 	positionSource @35 :Text;
 	positionHeadingValid @36 :Bool;
-	clusterRoadLimitKph @37 :Int32; # validated external road information, 0=unknown
-	clusterEnforcementKph @38 :Int32; # original enforcement sign, no control offset
 }
 
 struct CarrotNaviState @0xaedffd8f31e7b55d {
@@ -274,5 +272,7 @@ struct CustomReserved17 @0xa30662f84033036c {
 struct CustomReserved18 @0xc86a3d38d13eb3ef {
 }
 
-struct CustomReserved19 @0xa4f1eb3323f5f582 {
+struct Id4ClusterLimits @0xa4f1eb3323f5f582 {
+  roadLimitKph @0 :Int32;
+  enforcementKph @1 :Int32;
 }

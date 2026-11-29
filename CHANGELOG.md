@@ -1,3 +1,9 @@
+## 2026-11-30 — Separate ID.4 cluster limits from upstream navigation
+
+- Resolve the source collision in upstream sync run 46238127710. Publish display-only road and enforcement limits on the reserved id4ClusterLimits event, require a live valid source at the HUD, and leave CarrotMan ordinals 37 onward for upstream.
+- Python LogReader splits legacy CarrotMan records from the 13 verified fork revisions (including 9de3e06c) by initData.gitCommit. For unidentified recordings, use the producing revision's schema. Original log bytes are preserved.
+- Desktop HUD and classification suites: 18 passed. Native wire/DBC tests run in ID4 navigation display CI. Vehicle installation and physical display verification are pending.
+
 ## 2026-11-14 — Retire TM_01 parked lock experiment
 
 - Owner ended research and requested rollback preparation. Removed trial CLI/tests/CI, pandad lease handling and safety mode35/Classic-CAN/queue exceptions. Five modified runtime sources restored byte-for-byte to2f71f8b0d; all other pre-existing work retained.

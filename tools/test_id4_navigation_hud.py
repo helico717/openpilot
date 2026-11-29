@@ -61,7 +61,7 @@ def controller_frame(enabled=False, available=True, override=False, fault=False,
   return [values for name, _, values in messages if name == "MEB_ACC_01"]
 
 
-def forwarded_camera(alive=True, valid=True, active=2, kind=1, speed=60, return_hud=False):
+def forwarded_camera(alive=True, valid=True, active=2, kind=1, speed=60, return_hud=False, signs_alive=True, signs_valid=True):
   path = ROOT / "openpilot/selfdrive/controls/controlsd.py"
   tree = ast.parse(path.read_text(encoding="utf-8"))
   cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Controls")
@@ -75,9 +75,10 @@ def forwarded_camera(alive=True, valid=True, active=2, kind=1, speed=60, return_
   module = ast.Module(body=block.body[:end + 1], type_ignores=[])
   class SM(dict):
     pass
-  sm = SM(carrotMan=NS(activeCarrot=active, xSpdType=kind, xSpdLimit=speed, clusterRoadLimitKph=60,
-                       clusterEnforcementKph=speed if active >= 2 and kind >= 0 and kind != 22 else 0))
-  sm.alive, sm.valid = {"carrotMan": alive}, {"carrotMan": valid}
+  sm = SM(carrotMan=NS(activeCarrot=active, xSpdType=kind, xSpdLimit=speed),
+          id4ClusterLimits=NS(roadLimitKph=60, enforcementKph=speed if active >= 2 and kind >= 0 and kind != 22 else 0))
+  sm.alive = {"carrotMan": alive, "id4ClusterLimits": signs_alive}
+  sm.valid = {"carrotMan": valid, "id4ClusterLimits": signs_valid}
   hud = NS()
   exec(compile(module, str(path), "exec"), {"self": NS(sm=sm), "hudControl": hud})
   return hud if return_hud else hud.naviSpeedLimit

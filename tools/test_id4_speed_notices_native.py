@@ -15,7 +15,8 @@ except ImportError:
   shim.Params = type('UnusedParams', (), {})
   sys.modules[shim.__name__] = shim
 
-from openpilot.cereal import car, custom
+from openpilot.cereal import car, custom, log
+from openpilot.tools.lib.id4_cluster_log import legacy_schema, split_legacy_carrot
 from opendbc.can.packer import CANPacker
 from opendbc.can.parser import get_raw_value
 from opendbc.car.volkswagen.acc_display_probe import AccDisplayProbe, PROFILES, write_json
@@ -24,13 +25,26 @@ import test_id4_navigation_hud as base
 
 class TestEncoding(unittest.TestCase):
   def test_schema_roundtrip(self):
-    source = custom.CarrotMan.new_message(clusterRoadLimitKph=60, clusterEnforcementKph=50)
-    with custom.CarrotMan.from_bytes(source.to_bytes()) as restored:
-      self.assertEqual((restored.clusterRoadLimitKph, restored.clusterEnforcementKph), (60, 50))
+    source = custom.Id4ClusterLimits.new_message(roadLimitKph=60, enforcementKph=50)
+    with custom.Id4ClusterLimits.from_bytes(source.to_bytes()) as restored:
+      self.assertEqual((restored.roadLimitKph, restored.enforcementKph), (60, 50))
     control = car.CarControl.new_message()
     control.hudControl.roadSpeedLimit = 60
     with car.CarControl.from_bytes(control.to_bytes()) as restored:
       self.assertEqual(restored.hudControl.roadSpeedLimit, 60)
+
+  def test_legacy_carrot_log_split(self):
+    old = legacy_schema().new_message(clusterRoadLimitKph=60, clusterEnforcementKph=50, activeCarrot=2)
+    # Interpret the retired wire bytes exactly as a current Event reader would.
+    with custom.CarrotMan.from_bytes(old.to_bytes()) as raw:
+      event = types.SimpleNamespace(carrotMan=raw, logMonoTime=1234, valid=False)
+      carrot, signs = split_legacy_carrot(event, log.Event)
+    self.assertEqual((carrot.carrotMan.activeCarrot, signs.id4ClusterLimits.roadLimitKph,
+                      signs.id4ClusterLimits.enforcementKph), (2, 60, 50))
+    self.assertEqual((carrot.logMonoTime, signs.logMonoTime, carrot.valid, signs.valid), (1234, 1234, False, False))
+    if 'vehicleNaviCurveCurrentSpeed' in custom.CarrotMan.schema.fields:
+      self.assertEqual(carrot.carrotMan.vehicleNaviCurveCurrentSpeed, 0)
+      self.assertFalse(carrot.carrotMan.vehicleNaviCurveIsRamp)
 
   def test_all_states_real_dbc_encoding(self):
     for dbc in ('vw_meb', 'vw_meb_2024'):
