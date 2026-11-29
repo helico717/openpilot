@@ -34,3 +34,18 @@ def split_legacy_carrot(event, event_schema):
   header = {"logMonoTime": event.logMonoTime, "valid": event.valid}
   return (event_schema.new_message(carrotMan=fields, **header).as_reader(),
           event_schema.new_message(id4ClusterLimits=limits, **header).as_reader())
+
+
+def migrate_segment(events, event_schema):
+  # initData identifies the writer even when events are out of timestamp order.
+  init = next((event for event in events if event._has("initData")), None)
+  if init is None or init.initData.gitCommit not in LEGACY_COMMITS:
+    return events
+
+  migrated = []
+  for event in events:
+    if event._has("carrotMan"):
+      migrated.extend(split_legacy_carrot(event, event_schema))
+    else:
+      migrated.append(event)
+  return migrated

@@ -2,7 +2,7 @@
 
 - Resolve the source collision in upstream sync run 46238127710. Publish display-only road and enforcement limits on the reserved id4ClusterLimits event, require a live valid source at the HUD, and leave CarrotMan ordinals 37 onward for upstream.
 - Python LogReader splits legacy CarrotMan records from the 13 verified fork revisions (including 9de3e06c) by initData.gitCommit. For unidentified recordings, use the producing revision's schema. Original log bytes are preserved.
-- Desktop HUD and classification suites: 18 passed. Native wire/DBC tests run in ID4 navigation display CI. Vehicle installation and physical display verification are pending.
+- Desktop HUD and classification suites: 18 passed. Native wire/DBC tests run in ID4 navigation display CI. ID4 job 141399896204 passed 22 tests. Sync run 46238127710 (attempt 2) succeeded and published cd5e3479 with upstream 898e797b. Added segment-level coverage for old and new wire data on the merged branch. Vehicle installation and physical display verification are pending.
 
 ## 2026-11-14 — Retire TM_01 parked lock experiment
 

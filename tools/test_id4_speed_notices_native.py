@@ -16,7 +16,7 @@ except ImportError:
   sys.modules[shim.__name__] = shim
 
 from openpilot.cereal import car, custom, log
-from openpilot.tools.lib.id4_cluster_log import legacy_schema, split_legacy_carrot
+from openpilot.tools.lib.id4_cluster_log import legacy_schema, migrate_segment, split_legacy_carrot
 from opendbc.can.packer import CANPacker
 from opendbc.can.parser import get_raw_value
 from opendbc.car.volkswagen.acc_display_probe import AccDisplayProbe, PROFILES, write_json
@@ -45,6 +45,23 @@ class TestEncoding(unittest.TestCase):
     if 'vehicleNaviCurveCurrentSpeed' in custom.CarrotMan.schema.fields:
       self.assertEqual(carrot.carrotMan.vehicleNaviCurveCurrentSpeed, 0)
       self.assertFalse(carrot.carrotMan.vehicleNaviCurveIsRamp)
+
+  def test_segment_selects_recorded_schema_before_interpreting_carrot(self):
+    old = legacy_schema().new_message(clusterRoadLimitKph=60, clusterEnforcementKph=50, activeCarrot=2)
+    with custom.CarrotMan.from_bytes(old.to_bytes()) as payload:
+      record = log.Event.new_message(carrotMan=payload, logMonoTime=500).to_bytes()
+    init = log.Event.new_message(initData={"gitCommit": "9de3e06c08dd062534bed3e8e37fa8b68f293ee5"})
+    events = list(log.Event.read_multiple_bytes(record + init.to_bytes()))
+    carrot, limits, metadata = migrate_segment(events, log.Event)
+    self.assertEqual(metadata.which(), "initData")
+    self.assertEqual((carrot.carrotMan.vehicleNaviCurveCurrentSpeed, carrot.carrotMan.vehicleNaviCurveIsRamp), (0, False))
+    self.assertEqual((limits.id4ClusterLimits.roadLimitKph, limits.id4ClusterLimits.enforcementKph), (60, 50))
+
+    init.initData.gitCommit = "898e797bb72b2d700a329b09ccf37e0a9500725e"
+    modern = log.Event.new_message(carrotMan={"vehicleNaviCurveCurrentSpeed": 45, "vehicleNaviCurveIsRamp": True})
+    current = list(log.Event.read_multiple_bytes(init.to_bytes() + modern.to_bytes()))
+    self.assertIs(migrate_segment(current, log.Event), current)
+    self.assertEqual(current[1].carrotMan.vehicleNaviCurveCurrentSpeed, 45)
 
   def test_all_states_real_dbc_encoding(self):
     for dbc in ('vw_meb', 'vw_meb_2024'):

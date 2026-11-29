@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlparse
 from openpilot.cereal import log as capnp_log
 from openpilot.common.swaglog import cloudlog
 from openpilot.tools.lib.filereader import FileReader
-from openpilot.tools.lib.id4_cluster_log import LEGACY_COMMITS, split_legacy_carrot
+from openpilot.tools.lib.id4_cluster_log import migrate_segment
 from openpilot.tools.lib.file_sources import comma_api_source, internal_source, openpilotci_source, comma_car_segments_source, Source
 from openpilot.tools.lib.route import SegmentRange, FileName
 from openpilot.tools.lib.log_time_series import msgs_to_time_series
@@ -113,20 +113,11 @@ class _LogFileReader:
     self._ents = []
     try:
       for e in ents:
-        self._ents.append(CachedEventReader(e))
+        self._ents.append(e)
     except capnp.KjException:
       warnings.warn("Corrupted events detected", RuntimeWarning, stacklevel=1)
 
-    # initData identifies the writer even when events are out of timestamp order.
-    init = next((e for e in self._ents if e._evt._has("initData")), None)
-    if init is not None and init.initData.gitCommit in LEGACY_COMMITS:
-      migrated = []
-      for event in self._ents:
-        if event._evt._has("carrotMan"):
-          migrated.extend(CachedEventReader(item) for item in split_legacy_carrot(event, capnp_log.Event))
-        else:
-          migrated.append(event)
-      self._ents = migrated
+    self._ents = [CachedEventReader(event) for event in migrate_segment(self._ents, capnp_log.Event)]
 
     if sort_by_time:
       self._ents.sort(key=lambda x: x.logMonoTime)
