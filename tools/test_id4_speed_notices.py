@@ -33,12 +33,14 @@ class TestNotices(unittest.TestCase):
   def test_forwarding_clears_stale_road_and_enforcement(self):
     for alive, valid in ((True, True), (False, True), (True, False)):
       hud = base.forwarded_camera(alive=alive, valid=valid, return_hud=True)
-      self.assertEqual((hud.roadSpeedLimit, hud.naviSpeedLimit), (60, 60) if alive and valid else (0, 0))
+      self.assertEqual(hud.naviSpeedLimit, 60 if alive and valid else 0)
+      self.assertEqual(base.forwarded_card_road_limit(alive=alive, valid=valid), 60 if alive and valid else 0)
 
   def test_independent_limit_channel(self):
     for alive, valid in ((True, True), (False, True), (True, False)):
       hud = base.forwarded_camera(speed=50, signs_alive=alive, signs_valid=valid, return_hud=True)
-      self.assertEqual((hud.roadSpeedLimit, hud.naviSpeedLimit), (60, 50) if alive and valid else (0, 0))
+      self.assertEqual(hud.naviSpeedLimit, 50 if alive and valid else 0)
+      self.assertEqual(base.forwarded_card_road_limit(signs_alive=alive, signs_valid=valid), 60 if alive and valid else 0)
 
   def test_road_in_all_normal_acc_states(self):
     for enabled, available, override, status in ((False, False, False, 0), (False, True, False, 2),

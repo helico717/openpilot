@@ -51,8 +51,9 @@ def controller_frame(enabled=False, available=True, override=False, fault=False,
     c.navi_event_last = c.navi_banner_frames = c.road_limit_last = c.road_banner_frames = 0
   c.lead_limit_disp = False
   c.lead_limit_cnt = 0
+  c.id4_road_limit_kph = road
   hud = NS(setSpeed=80 / 3.6, leadDistance=0, leadVisible=False, leadDistanceBars=2,
-           roadSpeedLimit=road, naviSpeedLimit=camera, naviEventType=event_type, naviEventSpeed=event_speed, leadLimiting=False)
+           naviSpeedLimit=camera, naviEventType=event_type, naviEventSpeed=event_speed, leadLimiting=False)
   cc = NS(enabled=enabled, latActive=False, hudControl=hud, cruiseControl=NS(override=override),
           actuators=NS(as_builder=lambda: NS()))
   cs = NS(out=NS(gasPressed=False, accFaulted=fault, cruiseState=NS(available=available), vEgo=20, gearShifter="drive"),
@@ -82,6 +83,24 @@ def forwarded_camera(alive=True, valid=True, active=2, kind=1, speed=60, return_
   hud = NS()
   exec(compile(module, str(path), "exec"), {"self": NS(sm=sm), "hudControl": hud})
   return hud if return_hud else hud.naviSpeedLimit
+
+
+def forwarded_card_road_limit(alive=True, valid=True, road=60, signs_alive=True, signs_valid=True):
+  path = ROOT / "openpilot/selfdrive/car/card.py"
+  tree = ast.parse(path.read_text(encoding="utf-8"))
+  cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Car")
+  method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "controls_update")
+  block = next(n for n in ast.walk(method) if isinstance(n, ast.If) and isinstance(n.test, ast.Compare)
+               and any(isinstance(c, ast.Constant) and c.value == "volkswagen" for c in n.test.comparators))
+  module = ast.Module(body=[block], type_ignores=[])
+  class SM(dict):
+    pass
+  sm = SM(carrotMan=NS(), id4ClusterLimits=NS(roadLimitKph=road))
+  sm.alive = {"carrotMan": alive, "id4ClusterLimits": signs_alive}
+  sm.valid = {"carrotMan": valid, "id4ClusterLimits": signs_valid}
+  cc = NS(id4_road_limit_kph=-1)
+  exec(compile(module, str(path), "exec"), {"self": NS(CP=NS(brand="volkswagen"), sm=sm, CI=NS(CC=cc))})
+  return cc.id4_road_limit_kph
 
 
 class TestId4NavigationHud(unittest.TestCase):

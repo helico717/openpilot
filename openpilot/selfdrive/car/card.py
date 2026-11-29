@@ -88,7 +88,7 @@ class Car:
     self.can_sock = messaging.sub_sock('can', timeout=20)
     self.sm = messaging.SubMaster(['pandaStates', 'carControl', 'onroadEvents', 'carrotMan', 'longitudinalPlan',
                                    'radarState', 'modelV2', 'drivingModelData', 'customReservedRawData0',
-                                   'liveParameters', 'livePose', 'selfdriveState', 'lateralPlan'])
+                                   'liveParameters', 'livePose', 'selfdriveState', 'lateralPlan', 'id4ClusterLimits'])
     self.pm = messaging.PubMaster(['sendcan', 'carState', 'carParams', 'carOutput', 'customReservedRawData1'])
 
     self.can_rcv_cum_timeout_counter = 0
@@ -466,6 +466,10 @@ class Car:
         self.CI.CC.kick_direction = self.kick_output.request(
           CS, kick_now, self.initialized_prev, self.CI.CC.kick_output_ready, clock=time.monotonic)
         self.CI.CC.kick_request_id = self.kick_output.request_id
+      if self.CP.brand == 'volkswagen':
+        limits_valid = (self.sm.alive['carrotMan'] and self.sm.valid['carrotMan'] and
+                        self.sm.alive['id4ClusterLimits'] and self.sm.valid['id4ClusterLimits'])
+        self.CI.CC.id4_road_limit_kph = int(self.sm['id4ClusterLimits'].roadLimitKph) if limits_valid else 0
       self.last_actuators_output, can_sends = self.CI.apply(CC, now_nanos, model_v2, radar_state)
       can_sends = self.kick_output.isolate(can_sends, model_v2, time.monotonic())
       if self.tesla_signals.configured:

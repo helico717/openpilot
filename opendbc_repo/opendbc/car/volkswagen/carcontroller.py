@@ -46,6 +46,7 @@ class CarController(CarControllerBase):
     self.navi_event_last = 0
     self.navi_banner_frames = 0
     # 도로제한속도: 제한값이 바뀔 때만 "인식됨" 배너 후 km/h 아이콘 유지
+    self.id4_road_limit_kph = 0
     self.road_limit_last = 0
     self.road_banner_frames = 0
     self.acc_display_probe = None
@@ -335,7 +336,7 @@ class CarController(CarControllerBase):
 
         # Track changes even when a camera/turn banner occupies the only event slot.
         # Count the lifetime in HUD frames; never replay an old hidden road change later.
-        road_limit_kph = hud_control.roadSpeedLimit
+        road_limit_kph = getattr(self, "id4_road_limit_kph", 0)
         if road_limit_kph <= 0:
           self.road_limit_last = 0
           self.road_banner_frames = 0

@@ -338,7 +338,6 @@ class Controls:
       navigation_valid = (self.sm.alive['carrotMan'] and self.sm.valid['carrotMan'] and
                           self.sm.alive['id4ClusterLimits'] and self.sm.valid['id4ClusterLimits'])
       navi_speed_limit = int(signs.enforcementKph) if navigation_valid else 0
-      hudControl.roadSpeedLimit = int(signs.roadLimitKph) if navigation_valid else 0
       hudControl.naviSpeedLimit = navi_speed_limit
       # 커브 / 교차로 / 분기·출구 / 로터리 / 병목 / 정체 (실차 스캔으로 확정된 이벤트 지도 기반)
       navi_event_type = 0

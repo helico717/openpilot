@@ -29,9 +29,10 @@ class TestEncoding(unittest.TestCase):
     with custom.Id4ClusterLimits.from_bytes(source.to_bytes()) as restored:
       self.assertEqual((restored.roadLimitKph, restored.enforcementKph), (60, 50))
     control = car.CarControl.new_message()
-    control.hudControl.roadSpeedLimit = 60
+    control.hudControl.signalStopObject = True
     with car.CarControl.from_bytes(control.to_bytes()) as restored:
-      self.assertEqual(restored.hudControl.roadSpeedLimit, 60)
+      self.assertTrue(restored.hudControl.signalStopObject)
+    self.assertNotIn("roadSpeedLimit", car.CarControl.HUDControl.schema.fields)
 
   def test_legacy_carrot_log_split(self):
     old = legacy_schema().new_message(clusterRoadLimitKph=60, clusterEnforcementKph=50, activeCarrot=2)

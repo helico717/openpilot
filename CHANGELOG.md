@@ -1,3 +1,9 @@
+## 2026-11-30 — Read ID.4 road limit directly from id4ClusterLimits in card
+
+- Remove fork-only `roadSpeedLimit @24` from `CarControl.HUDControl` in `opendbc_repo/opendbc/car/car.capnp` and restore `signalStopObject @24` to match upstream ordinals.
+- Subscribe to `id4ClusterLimits` in `openpilot/selfdrive/car/card.py` and pass `id4_road_limit_kph` (gated on `carrotMan` and `id4ClusterLimits` `alive` + `valid`) directly to Volkswagen `CarController`.
+- Updated `tools/test_id4_navigation_hud.py`, `tools/test_id4_speed_notices.py`, and `tools/test_id4_speed_notices_native.py`. Desktop HUD and classification suites: 18 passed. Native `capnp` test not run on Windows; real-car verification pending.
+
 ## 2026-11-30 — Separate ID.4 cluster limits from upstream navigation
 
 - Resolve the source collision in upstream sync run 46238127710. Publish display-only road and enforcement limits on the reserved id4ClusterLimits event, require a live valid source at the HUD, and leave CarrotMan ordinals 37 onward for upstream.
