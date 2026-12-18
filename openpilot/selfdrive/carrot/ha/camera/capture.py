@@ -28,7 +28,10 @@ ALL_CAMERA_SOCKETS = {
 }
 
 
-def run(session_id, *, max_seconds=300, cameras=('wide', 'road', 'driver')):
+NO_IR_FLAG_PATH = Path('/tmp/carrot-ha-no-ir')
+
+
+def run(session_id, *, max_seconds=300, cameras=('wide', 'road', 'driver'), no_ir=False):
     from openpilot.common.params import Params
     from openpilot.cereal import messaging
 
@@ -61,6 +64,7 @@ def run(session_id, *, max_seconds=300, cameras=('wide', 'road', 'driver')):
         signal.signal(sig, interrupted)
     children, sockets, muxes = [], [], {}
     flag_owned = False
+    no_ir_owned = False
     started = time.monotonic()
     # Nonblocking writes avoid holding cameras open when HA stops reading.
     os.set_blocking(sys.stdout.fileno(), False)
@@ -79,6 +83,9 @@ def run(session_id, *, max_seconds=300, cameras=('wide', 'road', 'driver')):
             raise RuntimeError('Camera became busy')
         params.put_bool('IsTakingSnapshot', True)
         flag_owned = True
+        if no_ir:
+            NO_IR_FLAG_PATH.write_text('1\n')
+            no_ir_owned = True
         signal.alarm(max_seconds + 5)
         time.sleep(2)
         require_offroad(params)
@@ -156,6 +163,9 @@ def run(session_id, *, max_seconds=300, cameras=('wide', 'road', 'driver')):
                 if hasattr(sock, 'close'):
                     sock.close()
         sockets.clear()
+        if no_ir_owned:
+            with __import__('contextlib').suppress(OSError):
+                NO_IR_FLAG_PATH.unlink()
         if flag_owned:
             try:
                 if param_bool(params.get('IsTakingSnapshot')) is True:
@@ -177,6 +187,7 @@ def main():
     parser.add_argument('--session', required=True)
     parser.add_argument('--max-seconds', type=int, default=300)
     parser.add_argument('--cameras', default='wide,road,driver')
+    parser.add_argument('--no-ir', action='store_true')
     args = parser.parse_args()
     import uuid
     uuid.UUID(args.session)
@@ -188,7 +199,7 @@ def main():
     require_runtime(ROOT)
     with open('/tmp/carrot-camera-smoke.lock', 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        run(args.session, max_seconds=args.max_seconds, cameras=cameras)
+        run(args.session, max_seconds=args.max_seconds, cameras=cameras, no_ir=args.no_ir)
 
 
 if __name__ == '__main__':

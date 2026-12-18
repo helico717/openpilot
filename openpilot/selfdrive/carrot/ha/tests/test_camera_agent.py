@@ -82,6 +82,7 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
                 'session_id': session_id,
                 'cameras': ['wide', 'driver'],
                 'max_seconds': 72000,
+                'no_ir': True,
             })
             spawn.assert_awaited_once()
             args = spawn.await_args.args
@@ -89,6 +90,7 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('72000', args)
             self.assertIn('--cameras', args)
             self.assertIn('wide,driver', args)
+            self.assertIn('--no-ir', args)
             await device.stop_capture()
 
     async def test_start_rejects_excessive_max_seconds(self):

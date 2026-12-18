@@ -122,12 +122,17 @@ class DeviceAgent:
             if isinstance(raw_max, bool) or not isinstance(raw_max, int) or not 30 <= raw_max <= MAX_ALLOWED_SECONDS:
                 raise ValueError('Unsupported capture duration')
             cameras_arg = ','.join(dict.fromkeys(requested_cameras))
-            # Remote input cannot choose a program, path, or arbitrary command.
-            self.process = await asyncio.create_subprocess_exec(
+            capture_cmd = [
                 sys.executable, '-m', 'openpilot.selfdrive.carrot.ha.camera.capture',
                 '--session', session_id,
                 '--max-seconds', str(raw_max),
                 '--cameras', cameras_arg,
+            ]
+            if data.get('no_ir') is True:
+                capture_cmd.append('--no-ir')
+            # Remote input cannot choose a program, path, or arbitrary command.
+            self.process = await asyncio.create_subprocess_exec(
+                *capture_cmd,
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                 stderr=None, cwd=Path(__file__).resolve().parents[5],
                 env=dict(os.environ, PYTHONUNBUFFERED='1', PYTHONDONTWRITEBYTECODE='1'))
