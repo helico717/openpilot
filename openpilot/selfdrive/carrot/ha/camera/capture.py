@@ -20,9 +20,20 @@ from .probe import active_camera_processes, require_offroad, stop_owned, param_b
 from .compatibility import require_runtime
 
 
-def run(session_id):
+MAX_ALLOWED_SECONDS = 72000  # 20 hours hard safety cap
+ALL_CAMERA_SOCKETS = {
+    'wide': 'livestreamWideRoadEncodeData',
+    'road': 'livestreamRoadEncodeData',
+    'driver': 'livestreamDriverEncodeData',
+}
+
+
+def run(session_id, *, max_seconds=300, cameras=('wide', 'road', 'driver')):
     from openpilot.common.params import Params
     from openpilot.cereal import messaging
+
+    max_seconds = max(30, min(int(max_seconds), MAX_ALLOWED_SECONDS))
+    selected = tuple(c for c in dict.fromkeys(cameras) if c in ALL_CAMERA_SOCKETS) or ('wide', 'driver')
 
     params = Params()
     require_offroad(params)
@@ -57,11 +68,7 @@ def run(session_id):
     last_progress = time.monotonic()
     try:
         poller = messaging.Poller()
-        names = {
-            'livestreamWideRoadEncodeData': 'wide',
-            'livestreamRoadEncodeData': 'road',
-            'livestreamDriverEncodeData': 'driver',
-        }
+        names = {ALL_CAMERA_SOCKETS[c]: c for c in selected}
         # H.264 delta frames depend on earlier frames. Conflation can discard
         # both the bootstrap keyframe and reference frames during scheduling
         # delays; only decoded display frames may safely be conflated.
@@ -72,7 +79,7 @@ def run(session_id):
             raise RuntimeError('Camera became busy')
         params.put_bool('IsTakingSnapshot', True)
         flag_owned = True
-        signal.alarm(305)
+        signal.alarm(max_seconds + 5)
         time.sleep(2)
         require_offroad(params)
         if active_camera_processes():
@@ -83,11 +90,12 @@ def run(session_id):
             require_offroad(params)
             binary = ROOT / 'openpilot' / relative
             children.append(subprocess.Popen(
-                ['/usr/bin/timeout', '--signal=INT', '--kill-after=3s', '310s', str(binary), *arguments],
+                ['/usr/bin/timeout', '--signal=INT', '--kill-after=3s', f'{max_seconds + 10}s', str(binary), *arguments],
                 cwd=binary.parent, env=environment, stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True))
         seen = {}
-        while not lease['stopped'] and time.monotonic() - started < 300:
+        dropping_until_key = set()
+        while not lease['stopped'] and time.monotonic() - started < max_seconds:
             require_offroad(params)
             now = time.monotonic()
             if now - lease['last'] >= 12:
@@ -102,12 +110,23 @@ def run(session_id):
                 packet = getattr(event, event.which())
                 sof_ns = int(packet.idx.timestampSof)
                 is_key = bool(packet.idx.flags & 1) if hasattr(packet.idx, 'flags') else False
+                has_header = bool(packet.header)
+                is_keyframe = bool(is_key or has_header)
+                # Under transient cellular congestion, drop delta frames cleanly until next keyframe.
+                if len(pending) > 1024 * 1024:
+                    if not is_keyframe:
+                        dropping_until_key.add(camera)
+                        continue
+                if camera in dropping_until_key:
+                    if not is_keyframe:
+                        continue
+                    dropping_until_key.discard(camera)
                 wire = muxes[camera].process(bytes(packet.header), bytes(packet.data), sof_ns, is_key=is_key)
                 if wire:
                     seen[camera] = now
                     pending.extend(struct.pack('!I', len(wire)))
                     pending.extend(wire)
-            if len(pending) > 2 * 1024 * 1024:
+            if len(pending) > 3 * 1024 * 1024:
                 raise RuntimeError('Camera consumer too slow')
             if pending:
                 try:
@@ -115,11 +134,12 @@ def run(session_id):
                     del pending[:written]
                     last_progress = now
                 except BlockingIOError:
-                    if now - last_progress > 5:
+                    if now - last_progress > 8:
                         raise RuntimeError('Camera output blocked')
             else:
                 last_progress = now
-            if now - started > 20 and (len(seen) < 2 or any(now - value > 10 for value in seen.values())):
+            min_seen = min(2, len(names))
+            if now - started > 20 and (len(seen) < min_seen or any(now - value > 10 for value in seen.values())):
                 raise RuntimeError('Camera frames unavailable')
     finally:
         signal.alarm(0)
@@ -155,13 +175,20 @@ def run(session_id):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--session', required=True)
+    parser.add_argument('--max-seconds', type=int, default=300)
+    parser.add_argument('--cameras', default='wide,road,driver')
     args = parser.parse_args()
     import uuid
     uuid.UUID(args.session)
+    if not 30 <= args.max_seconds <= MAX_ALLOWED_SECONDS:
+        raise ValueError('Invalid max_seconds')
+    cameras = tuple(c.strip() for c in args.cameras.split(',') if c.strip())
+    if not cameras or any(c not in ALL_CAMERA_SOCKETS for c in cameras):
+        raise ValueError('Invalid cameras')
     require_runtime(ROOT)
     with open('/tmp/carrot-camera-smoke.lock', 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        run(args.session)
+        run(args.session, max_seconds=args.max_seconds, cameras=cameras)
 
 
 if __name__ == '__main__':

@@ -11,6 +11,8 @@ from urllib.parse import quote, urlsplit, urlunsplit
 import uuid
 
 BASE = Path('/data/carrot_ha/camera')
+DEFAULT_MAX_SECONDS = 300
+MAX_ALLOWED_SECONDS = 72000  # 20 hours hard safety cap
 
 from .protocol import HEADER, MAX_PAYLOAD
 
@@ -116,9 +118,16 @@ class DeviceAgent:
             if (not isinstance(requested_cameras, list) or not requested_cameras
                     or any(c not in ('wide', 'road', 'driver') for c in requested_cameras)):
                 raise ValueError('Unsupported camera request')
-            # Remote input cannot choose a program, path, duration or command.
+            raw_max = data.get('max_seconds', DEFAULT_MAX_SECONDS)
+            if isinstance(raw_max, bool) or not isinstance(raw_max, int) or not 30 <= raw_max <= MAX_ALLOWED_SECONDS:
+                raise ValueError('Unsupported capture duration')
+            cameras_arg = ','.join(dict.fromkeys(requested_cameras))
+            # Remote input cannot choose a program, path, or arbitrary command.
             self.process = await asyncio.create_subprocess_exec(
-                sys.executable, '-m', 'openpilot.selfdrive.carrot.ha.camera.capture', '--session', session_id,
+                sys.executable, '-m', 'openpilot.selfdrive.carrot.ha.camera.capture',
+                '--session', session_id,
+                '--max-seconds', str(raw_max),
+                '--cameras', cameras_arg,
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                 stderr=None, cwd=Path(__file__).resolve().parents[5],
                 env=dict(os.environ, PYTHONUNBUFFERED='1', PYTHONDONTWRITEBYTECODE='1'))

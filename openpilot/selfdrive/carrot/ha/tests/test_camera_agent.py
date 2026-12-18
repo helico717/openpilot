@@ -70,5 +70,40 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn('IsTakingSnapshot', fake_params)
 
 
+    async def test_start_forwards_validated_max_seconds_and_cameras(self):
+        device = agent.DeviceAgent(status=lambda: True)
+        ws = Mock(send_json=AsyncMock())
+        session_id = str(uuid.uuid4())
+        fake_proc = Mock(stdout=Mock(readexactly=AsyncMock(side_effect=asyncio.IncompleteReadError(b'', 4))),
+                         stdin=Mock(), wait=AsyncMock(), returncode=None)
+        with patch.object(asyncio, 'create_subprocess_exec', new_callable=AsyncMock, return_value=fake_proc) as spawn:
+            await device.command(ws, {
+                'type': 'start',
+                'session_id': session_id,
+                'cameras': ['wide', 'driver'],
+                'max_seconds': 72000,
+            })
+            spawn.assert_awaited_once()
+            args = spawn.await_args.args
+            self.assertIn('--max-seconds', args)
+            self.assertIn('72000', args)
+            self.assertIn('--cameras', args)
+            self.assertIn('wide,driver', args)
+            await device.stop_capture()
+
+    async def test_start_rejects_excessive_max_seconds(self):
+        device = agent.DeviceAgent(status=lambda: True)
+        ws = Mock(send_json=AsyncMock())
+        with patch.object(asyncio, 'create_subprocess_exec', new_callable=AsyncMock) as spawn:
+            with self.assertRaises(ValueError):
+                await device.command(ws, {
+                    'type': 'start',
+                    'session_id': str(uuid.uuid4()),
+                    'cameras': ['wide', 'driver'],
+                    'max_seconds': 999999,
+                })
+            spawn.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()
