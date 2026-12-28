@@ -1,4 +1,11 @@
-﻿## 2026-12-28 — Resolve upstream sync conflicts (ObdData @145 and CHANGELOG.md)
+﻿## 2026-12-29 — Adapt Carrot HA param_sync.py to Modern Carrot Web v1 API
+
+- Migrate `openpilot/selfdrive/carrot/ha/param_sync.py` from retired Legacy endpoints (`/api/settings/snapshot`, `/api/param_set`, `/api/params_bulk`) to Modern Carrot Web v1 (`/api/v1/settings/snapshot` and `PATCH /api/v1/settings/value` with `expected_version`, `Host`, and `Origin` headers).
+- Detect the bound Modern Carrot Web LAN/Wi-Fi IPv4 address matching `scripts/carrot_web_native.sh` (`wlan0` preferred, then `eth*`/`en*`) instead of assuming `127.0.0.1:7000`.
+- Normalize v1 snapshot responses into the `items_by_group` catalog structure expected by `carrot_receiver` and HA parameter cards, and fall back to validated `carrot_settings.json` + `openpilot.common.params.Params` write/readback when Modern Carrot Web is not bound (e.g. LTE-only parked).
+- Add unit tests in `openpilot/selfdrive/carrot/ha/tests/test_param_polling.py` covering v1 snapshot normalization, `PATCH` with `Origin`/`expected_version`, bounds rejection, and interface IP selection.
+
+## 2026-12-28 — Resolve upstream sync conflicts (ObdData @145 and CHANGELOG.md)
 
 - Failed runs: `Auto Sync Upstream Model Selector` failed repeatedly starting after 2026-12-19 (latest failed run: https://github.com/helico717/openpilot/actions/runs/52240230989) due to source conflicts with `upstream/happymaj11r/carrot-wip-model_selector` (`e75c3dc3`).
 - Move fork-only `Id4ClusterLimits` (`id4ClusterLimits`) from `CustomReserved19` (`@145`, `@0xa4f1eb3323f5f582`) to `CustomReserved18` (`@144`, `@0xc86a3d38d13eb3ef`) in `openpilot/cereal/custom.capnp` and `openpilot/cereal/log.capnp`, preserving upstream `ObdData` (`obdData`) at `@145`.

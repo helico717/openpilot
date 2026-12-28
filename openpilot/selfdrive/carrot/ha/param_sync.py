@@ -1,8 +1,10 @@
 """CarrotPilot parameter synchronizer.
 
-- Syncs settings catalog and current values from Carrot server (port 7000) or carrot_settings.json to vehicle receiver.
+- Syncs settings catalog and current values from Modern Carrot Web (/api/v1/settings/snapshot)
+  or directly from carrot_settings.json + openpilot Params when Modern Web is idle (e.g. LTE-only parked).
 - Polls vehicle receiver for pending parameter changes requested by Home Assistant.
-- Applies requested parameter changes locally via http://127.0.0.1:7000/api/param_set (without bypassing server validation).
+- Applies requested parameter changes via Modern Carrot Web (PATCH /api/v1/settings/value with expected_version)
+  or validated openpilot Params write + readback when Modern Web is not bound to a LAN/Wi-Fi address.
 - Acknowledges applied parameter changes back to vehicle receiver.
 """
 from __future__ import annotations
@@ -10,7 +12,9 @@ from contextlib import closing, contextmanager
 import json
 import logging
 import math
+import re
 import sqlite3
+import subprocess
 import threading
 import time
 import urllib.error
@@ -20,11 +24,19 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
 STATE = Path("/data/carrot_ha")
-LOCAL_SERVER_URL = "http://127.0.0.1:7000"
+MODERN_WEB_PORT = 7000
+_PRIVATE_IPV4_RE = re.compile(r"^(10\.\d+|172\.(1[6-9]|2\d|3[01])|192\.168)\.\d+\.\d+$")
 
 
-def _http_request(url: str, data: dict | None = None, headers: dict | None = None, timeout: float = 10.0, verbose: bool = True) -> dict | None:
-    req_headers = {"User-Agent": "CarrotHA/0.3.0", "Accept": "application/json"}
+def _http_request(
+    url: str,
+    data: dict | None = None,
+    headers: dict | None = None,
+    timeout: float = 10.0,
+    verbose: bool = True,
+    method: str | None = None,
+) -> dict | None:
+    req_headers = {"User-Agent": "CarrotHA/0.4.0", "Accept": "application/json"}
     if headers:
         req_headers.update(headers)
 
@@ -33,7 +45,7 @@ def _http_request(url: str, data: dict | None = None, headers: dict | None = Non
         body = json.dumps(data).encode("utf-8")
         req_headers["Content-Type"] = "application/json"
 
-    req = urllib.request.Request(url, data=body, headers=req_headers)
+    req = urllib.request.Request(url, data=body, headers=req_headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
@@ -47,103 +59,358 @@ def _http_request(url: str, data: dict | None = None, headers: dict | None = Non
         return None
 
 
-def fetch_local_settings_snapshot() -> dict | None:
-    """Fetch catalog and current values from local carrot server or directly from file."""
-    # 1. Try local carrot_server on port 7000 (silent on failure to avoid spam)
+def _detect_modern_web_base() -> str | None:
+    """Match scripts/carrot_web_native.sh address() to locate the bound Modern Carrot Web server."""
     try:
-        res = _http_request(f"{LOCAL_SERVER_URL}/api/settings/snapshot", timeout=4.0, verbose=False)
-        if res and res.get("ok"):
-            print("[param_sync] loaded settings snapshot from local carrot_server (:7000)", flush=True)
-            return res
+        out = subprocess.check_output(
+            ["ip", "-o", "-4", "addr", "show", "up", "scope", "global"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=2.0,
+        )
     except Exception:
-        pass
+        return None
 
-    # 2. Fallback to direct carrot_settings.json reading if port 7000 is down or not responding
+    wired = None
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) < 4 or parts[2] != "inet":
+            continue
+        dev = parts[1]
+        ip = parts[3].split("/", 1)[0]
+        if not _PRIVATE_IPV4_RE.match(ip):
+            continue
+        if dev == "wlan0":
+            return f"http://{ip}:{MODERN_WEB_PORT}"
+        if (dev.startswith("eth") or dev.startswith("en")) and wired is None:
+            wired = f"http://{ip}:{MODERN_WEB_PORT}"
+    return wired
+
+
+def _modern_headers(base_url: str, write: bool = False) -> dict[str, str]:
+    parsed = urllib.parse.urlparse(base_url)
+    host = parsed.netloc
+    headers = {"Host": host}
+    if write:
+        headers["Origin"] = f"{parsed.scheme}://{host}"
+    return headers
+
+
+def _normalize_v1_snapshot(raw: dict) -> dict | None:
+    """Adapt Modern Carrot Web /api/v1/settings/snapshot into the HA receiver catalog format."""
+    if not isinstance(raw, dict):
+        return None
+    raw_items = raw.get("items")
+    raw_categories = raw.get("categories")
+    raw_values = raw.get("values")
+    if not isinstance(raw_items, dict) or not isinstance(raw_categories, list) or not isinstance(raw_values, dict):
+        return None
+
+    categories = []
+    groups = []
+    items_by_group: dict[str, list[dict]] = {}
+    values = dict(raw_values)
+
+    def _convert_item(name: str, spec: dict, section_labels: dict | None = None) -> dict:
+        title = spec.get("title") or {}
+        descr = spec.get("description") or {}
+        entry = {
+            "name": name,
+            "title": title.get("ko") or title.get("en") or name,
+            "etitle": title.get("en") or title.get("ko") or name,
+            "ctitle": title.get("zh") or title.get("en") or title.get("ko") or name,
+            "descr": descr.get("ko") or descr.get("en") or "",
+            "edescr": descr.get("en") or descr.get("ko") or "",
+            "cdescr": descr.get("zh") or descr.get("en") or descr.get("ko") or "",
+            "default": spec.get("default", 0),
+            "min": spec.get("min"),
+            "max": spec.get("max"),
+            "unit": spec.get("unit"),
+            "display_unit": spec.get("display_unit"),
+            "control": spec.get("control"),
+            "options": spec.get("options"),
+            "detail_parent": spec.get("detail_parent"),
+            "detail_section": spec.get("detail_section"),
+            "search_only": bool(spec.get("search_only", False)),
+            "risk": spec.get("risk"),
+        }
+        if section_labels:
+            entry["__section"] = section_labels
+        if name not in values:
+            values[name] = entry["default"]
+        return entry
+
+    seen_in_groups: set[str] = set()
+    for cat in raw_categories:
+        cat_labels = cat.get("labels") or {}
+        cat_groups = []
+        for grp in cat.get("groups") or []:
+            gid = grp.get("id")
+            if not gid:
+                continue
+            g_labels = grp.get("labels") or {}
+            group_entries = []
+            for sec in grp.get("sections") or []:
+                sec_labels = sec.get("labels")
+                for item_name in sec.get("items") or []:
+                    spec = raw_items.get(item_name)
+                    if isinstance(spec, dict):
+                        group_entries.append(_convert_item(item_name, spec, sec_labels))
+                        seen_in_groups.add(item_name)
+            items_by_group[gid] = group_entries
+            g_entry = {
+                "id": gid,
+                "group": gid,
+                "ko": g_labels.get("ko") or gid,
+                "en": g_labels.get("en") or g_labels.get("ko") or gid,
+                "zh": g_labels.get("zh") or g_labels.get("en") or gid,
+                "egroup": g_labels.get("en") or g_labels.get("ko") or gid,
+                "count": grp.get("count", len(group_entries)),
+            }
+            cat_groups.append(g_entry)
+            groups.append(g_entry)
+        categories.append({
+            "id": cat.get("id", ""),
+            "ko": cat_labels.get("ko") or cat.get("id", ""),
+            "en": cat_labels.get("en") or cat_labels.get("ko") or cat.get("id", ""),
+            "zh": cat_labels.get("zh") or cat_labels.get("en") or cat.get("id", ""),
+            "groups": cat_groups,
+        })
+
+    # Include any remaining catalog items not referenced in a category section.
+    extras = [
+        _convert_item(name, spec)
+        for name, spec in raw_items.items()
+        if name not in seen_in_groups and isinstance(spec, dict)
+    ]
+    if extras:
+        items_by_group.setdefault("Other", []).extend(extras)
+
+    return {
+        "ok": True,
+        "settings": {
+            "categories": categories,
+            "groups": groups,
+            "items_by_group": items_by_group,
+        },
+        "values": values,
+    }
+
+
+def _find_settings_file() -> Path | None:
     candidate_paths = [
         Path("/data/openpilot/openpilot/selfdrive/carrot_settings.json"),
         Path("/data/openpilot/selfdrive/carrot_settings.json"),
         Path("/data/carrot/carrot_settings.json"),
-        Path(__file__).resolve().parent.parent / "openpilot" / "selfdrive" / "carrot_settings.json",
+        Path(__file__).resolve().parents[2] / "carrot_settings.json",
     ]
-    settings_file = None
     for p in candidate_paths:
         if p.exists():
-            settings_file = p
-            break
+            return p
+    return None
 
-    if settings_file:
+
+def _collect_menu_params(node: dict) -> list[str]:
+    names = list(node.get("params") or [])
+    for child in node.get("groups") or []:
+        names.extend(_collect_menu_params(child))
+    return names
+
+
+def _load_settings_from_file() -> dict | None:
+    settings_file = _find_settings_file()
+    if not settings_file:
+        return None
+    try:
+        data = json.loads(settings_file.read_text(encoding="utf-8"))
+        params_list = data.get("params", [])
+        by_name = {item["name"]: item for item in params_list if isinstance(item, dict) and item.get("name")}
+        values = {}
+
         try:
-            data = json.loads(settings_file.read_text(encoding="utf-8"))
-            params_list = data.get("params", [])
-            values = {}
+            from openpilot.common.params import Params
+            p = Params()
+            for name, item in by_name.items():
+                raw = p.get(name)
+                if raw is not None:
+                    val_str = raw.decode("utf-8", errors="ignore").strip()
+                    try:
+                        values[name] = float(val_str) if "." in val_str else int(val_str)
+                    except ValueError:
+                        values[name] = val_str
+                else:
+                    values[name] = item.get("default", 0)
+        except Exception:
+            for name, item in by_name.items():
+                values[name] = item.get("default", 0)
 
-            # Read current values directly via openpilot Params
-            try:
-                from openpilot.common.params import Params
-                p = Params()
-                for item in params_list:
-                    name = item.get("name")
-                    if name:
-                        raw = p.get(name)
-                        if raw is not None:
-                            val_str = raw.decode("utf-8", errors="ignore").strip()
-                            try:
-                                values[name] = float(val_str) if "." in val_str else int(val_str)
-                            except ValueError:
-                                values[name] = val_str
-                        else:
-                            values[name] = item.get("default", 0)
-            except Exception as e:
-                for item in params_list:
-                    if item.get("name"):
-                        values[item["name"]] = item.get("default", 0)
+        categories = []
+        groups = []
+        items_by_group: dict[str, list[dict]] = {}
+        seen: set[str] = set()
+        for cat in data.get("menu") or []:
+            cat_groups = []
+            for grp in cat.get("groups") or []:
+                gid = grp.get("id")
+                if not gid:
+                    continue
+                entries = []
+                for pname in _collect_menu_params(grp):
+                    item = by_name.get(pname)
+                    if item is not None:
+                        entries.append(item)
+                        seen.add(pname)
+                items_by_group[gid] = entries
+                g_entry = {
+                    "id": gid,
+                    "group": gid,
+                    "ko": grp.get("ko") or gid,
+                    "en": grp.get("en") or grp.get("ko") or gid,
+                    "zh": grp.get("zh") or grp.get("en") or gid,
+                    "egroup": grp.get("en") or grp.get("ko") or gid,
+                    "count": len(entries),
+                }
+                cat_groups.append(g_entry)
+                groups.append(g_entry)
+            categories.append({
+                "id": cat.get("id", ""),
+                "ko": cat.get("ko") or cat.get("id", ""),
+                "en": cat.get("en") or cat.get("ko") or cat.get("id", ""),
+                "zh": cat.get("zh") or cat.get("en") or cat.get("id", ""),
+                "groups": cat_groups,
+            })
 
-            print(f"[param_sync] loaded {len(values)} settings from {settings_file}", flush=True)
-            return {
-                "ok": True,
-                "settings": {
-                    "categories": data.get("menu", []),
-                    "params": params_list,
-                },
-                "values": values
-            }
-        except Exception as e:
-            print(f"[param_sync] fallback read error from {settings_file}: {e}", flush=True)
+        remaining = [item for name, item in by_name.items() if name not in seen]
+        if remaining:
+            items_by_group.setdefault("Other", []).extend(remaining)
 
-    print("[param_sync] WARNING: could not load settings snapshot from :7000 or file", flush=True)
+        print(f"[param_sync] loaded {len(values)} settings from {settings_file}", flush=True)
+        return {
+            "ok": True,
+            "settings": {
+                "categories": categories,
+                "groups": groups,
+                "items_by_group": items_by_group,
+                "params": params_list,
+            },
+            "values": values,
+        }
+    except Exception as e:
+        print(f"[param_sync] fallback read error from {settings_file}: {e}", flush=True)
+        return None
+
+
+def fetch_local_settings_snapshot() -> dict | None:
+    """Fetch catalog and current values from Modern Carrot Web (:7000) or carrot_settings.json."""
+    base_url = _detect_modern_web_base()
+    if base_url:
+        raw = _http_request(
+            f"{base_url}/api/v1/settings/snapshot",
+            headers=_modern_headers(base_url, write=False),
+            timeout=4.0,
+            verbose=False,
+        )
+        normalized = _normalize_v1_snapshot(raw) if raw else None
+        if normalized:
+            print(f"[param_sync] loaded settings snapshot from Modern Carrot Web ({base_url})", flush=True)
+            return normalized
+
+    fallback = _load_settings_from_file()
+    if fallback:
+        return fallback
+
+    print("[param_sync] WARNING: could not load settings snapshot from Modern Carrot Web or file", flush=True)
+    return None
+
+
+def _coerce_and_validate(definition: dict, value: any) -> int | str | None:
+    """Validate against catalog bounds and coerce to Modern Carrot Web's SettingValue (int or str)."""
+    if definition is None:
+        return None
+    min_v = definition.get("min")
+    max_v = definition.get("max")
+    if min_v is not None and max_v is not None:
+        try:
+            numeric = float(value)
+            if not math.isfinite(numeric) or not float(min_v) <= numeric <= float(max_v):
+                return None
+            if numeric.is_integer():
+                return int(numeric)
+            return None
+        except (TypeError, ValueError):
+            return None
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return int(value)
+    if isinstance(value, str) and value.strip() and not any(ord(ch) < 32 for ch in value):
+        return value
     return None
 
 
 def apply_local_param(name: str, value: any) -> dict | None:
-    """Use the validated server API and read back the actual stored value."""
-    snapshot = _http_request(f"{LOCAL_SERVER_URL}/api/settings/snapshot", timeout=4.0, verbose=False)
-    if not snapshot or not snapshot.get("ok"):
-        return None
-    catalog = snapshot.get("settings", {})
-    items = [item for group in catalog.get("items_by_group", {}).values() for item in group]
-    definition = next((item for item in items if item.get("name") == name), None)
-    if definition is None:
+    """Apply a parameter via Modern Carrot Web v1 API, falling back to validated Params write when idle."""
+    base_url = _detect_modern_web_base()
+    if base_url:
+        raw = _http_request(
+            f"{base_url}/api/v1/settings/snapshot",
+            headers=_modern_headers(base_url, write=False),
+            timeout=4.0,
+            verbose=False,
+        )
+        if isinstance(raw, dict) and isinstance(raw.get("items"), dict):
+            spec = raw["items"].get(name)
+            versions = raw.get("versions") or {}
+            expected_version = versions.get(name)
+            coerced = _coerce_and_validate(spec, value)
+            if coerced is None or not isinstance(expected_version, str):
+                return None
+            saved = _http_request(
+                f"{base_url}/api/v1/settings/value",
+                data={
+                    "name": name,
+                    "expected_version": expected_version,
+                    "value": coerced,
+                },
+                headers=_modern_headers(base_url, write=True),
+                timeout=4.0,
+                verbose=False,
+                method="PATCH",
+            )
+            if isinstance(saved, dict) and saved.get("name") == name and "value" in saved:
+                return {"value": saved["value"]}
+            return None
+
+    # Fallback when Modern Carrot Web is not running (e.g. parked on LTE with no Wi-Fi IP).
+    settings_file = _find_settings_file()
+    if not settings_file:
         return None
     try:
-        numeric = float(value)
-        if not math.isfinite(numeric) or not float(definition["min"]) <= numeric <= float(definition["max"]):
+        data = json.loads(settings_file.read_text(encoding="utf-8"))
+        definition = next(
+            (item for item in data.get("params", []) if isinstance(item, dict) and item.get("name") == name),
+            None,
+        )
+        coerced = _coerce_and_validate(definition, value)
+        if coerced is None:
             return None
-    except (TypeError, ValueError, KeyError):
+        from openpilot.common.params import Params
+        p = Params()
+        p.put(name, str(coerced))
+        raw_read = p.get(name)
+        if raw_read is None:
+            return None
+        actual_str = raw_read.decode("utf-8", errors="ignore").strip()
+        try:
+            actual = int(actual_str)
+        except ValueError:
+            actual = actual_str
+        return {"value": actual} if actual == coerced else None
+    except Exception as exc:
+        print(f"[param_sync] direct Params write failed for {name}: {exc}", flush=True)
         return None
-    res = _http_request(
-        f"{LOCAL_SERVER_URL}/api/param_set",
-        data={"name": name, "value": value, "source": "ha"},
-        timeout=4.0, verbose=False,
-    )
-    if not res or not res.get("ok"):
-        return None
-    actual = _http_request(
-        f"{LOCAL_SERVER_URL}/api/params_bulk?names={urllib.parse.quote(name)}",
-        timeout=4.0, verbose=False,
-    )
-    if actual and actual.get("ok") and name in actual.get("values", {}):
-        return {"value": actual["values"][name]}
-    return None
 
 
 class ProcessedQueueStore:
