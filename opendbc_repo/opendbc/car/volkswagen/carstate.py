@@ -24,6 +24,7 @@ class CarState(CarStateBase):
     self.ea_hud_stock_values = {}
     self.ea_control_stock_values = {}
     self.travel_assist_available = False
+    self.stock_lead_type = 0
     self.left_blinker_active = False
     self.right_blinker_active = False
     self.curvature = 0.
@@ -308,8 +309,13 @@ class CarState(CarStateBase):
     ret.cruiseState.standstill = self.CP.pcmCruise and self.esp_hold_confirmation
     ret.cruiseState.nonAdaptive = bool(pt_cp.vl["Motor_51"]["TSK_Limiter_ausgewaehlt"])
 
+    # 순정 레이더/카메라가 판별한 앞차 차종(MEB_ACC_01.Lead_Type: 2=트럭, 3=승용차, 4=오토바이, 5=자전거)
+    # openpilot 종방향 제어 시 계기판 Lead_Type 패스스루에 사용
+    stock_acc_hud = ext_cp.vl["MEB_ACC_01"]
+    self.stock_lead_type = int(stock_acc_hud["Lead_Type"]) if stock_acc_hud["Lead_Type_Detected"] else 0
+
     if self.CP.pcmCruise:
-      ret.cruiseState.speed = int(round(ext_cp.vl["MEB_ACC_01"]["ACC_Wunschgeschw_02"])) * CV.KPH_TO_MS
+      ret.cruiseState.speed = int(round(stock_acc_hud["ACC_Wunschgeschw_02"])) * CV.KPH_TO_MS
       if ret.cruiseState.speed > 90:
         ret.cruiseState.speed = 0
 

@@ -293,7 +293,8 @@ def get_desired_gap(distance_bars, desired_gap, current_gap_signal):
   return gap
 
 
-def create_acc_hud_control(packer, bus, acc_control, set_speed, lead_visible, distance_bars, show_distance_bars, esp_hold, distance, desired_gap, fcw_alert, acc_event, speed_limit, event_speed_kph=0, status_icon=0, display_probe=None, probe_parked=False):
+def create_acc_hud_control(packer, bus, acc_control, set_speed, lead_visible, distance_bars, show_distance_bars, esp_hold, distance, desired_gap, fcw_alert, acc_event, speed_limit, event_speed_kph=0, status_icon=0, display_probe=None, probe_parked=False, stock_lead_type=0):
+  lead_type = stock_lead_type if 0 < stock_lead_type <= 7 else 3
   values = {
     "ACC_Status_ACC":                acc_control,
     "ACC_Tempolimit":                map_speed_to_acc_tempolimit(speed_limit) if acc_event in (4, 5) or acc_control in (ACC_HUD_ACTIVE, ACC_HUD_OVERRIDE) else 0,
@@ -306,7 +307,7 @@ def create_acc_hud_control(packer, bus, acc_control, set_speed, lead_visible, di
     "ACC_Abstandsindex_02":          569,
     "ACC_EGO_Fahrzeug":              2 if fcw_alert and acc_control in (ACC_HUD_ACTIVE, ACC_HUD_OVERRIDE) else (1 if acc_control == ACC_HUD_ACTIVE else 0),
     "Lead_Type_Detected":            1 if lead_visible else 0,
-    "Lead_Type":                     3 if lead_visible else 0,
+    "Lead_Type":                     lead_type if lead_visible else 0,
     "Lead_Distance":                 distance if lead_visible else 0,
     "ACC_Enabled":                   1 if acc_control in (ACC_HUD_ACTIVE, ACC_HUD_OVERRIDE) else 0,
     "ACC_Standby_Override":          1 if acc_control != ACC_HUD_ACTIVE else 0,

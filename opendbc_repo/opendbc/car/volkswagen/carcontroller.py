@@ -360,7 +360,8 @@ class CarController(CarControllerBase):
                                                          display_probe=getattr(self, "acc_display_probe", None),
                                                          probe_parked=(CS.out.gearShifter == structs.CarState.GearShifter.park
                                                                        and abs(CS.out.vEgo) < 0.1 and not CC.enabled
-                                                                       and not CC.latActive and not CS.out.accFaulted)))
+                                                                       and not CC.latActive and not CS.out.accFaulted),
+                                                         stock_lead_type=getattr(CS, "stock_lead_type", 0)))
       else:
         # MQB ACC HUD (original carrot path, mqbcan signatures)
         lead_distance = 0
