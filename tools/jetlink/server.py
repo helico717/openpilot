@@ -7,23 +7,39 @@ import time
 
 CHECK_IMPORTS = '--check-imports' in sys.argv
 
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / 'third_party/jetlink'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+
+def prefetch(*, early):
+  if '--cache' not in sys.argv or sys.argv.index('--cache') + 1 >= len(sys.argv):
+    return False
+  from jetlink import plan_warmup
+  cache = Path(sys.argv[sys.argv.index('--cache') + 1])
+  if early and not plan_warmup.stock_sd_ready(cache):
+    return False
+  return plan_warmup.start(cache, ROOT/'openpilot/selfdrive/modeld/jetlink/jetson_model.json', early=early)
+
+
 if __name__ == '__main__' and not CHECK_IMPORTS:
-  if Path('/etc/nv_tegra_release').is_file():
+  on_jetson = Path('/etc/nv_tegra_release').is_file()
+  # Disk reads only. Keep all model loading, USB and CUDA behind boot approval.
+  reading_plan = on_jetson and prefetch(early=True)
+  if on_jetson:
     from install_updates import migrate_running_release
     migrate_running_release()
   from boot_update import wait_for_runtime
   print(f'jetlink_boot gate_wait_at={time.monotonic():.3f}', flush=True)
   wait_for_runtime()
   print(f'jetlink_boot approved_at={time.monotonic():.3f}', flush=True)
+  if on_jetson and not reading_plan:
+    prefetch(early=False)
+  if on_jetson and '--backend' in sys.argv and 'trt' in sys.argv:
+    from stock_boot import start
+    start()
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / 'third_party/jetlink'))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-if __name__ == '__main__' and not CHECK_IMPORTS and Path('/etc/nv_tegra_release').is_file():
-  from jetlink import plan_warmup
-  if '--cache' in sys.argv and sys.argv.index('--cache')+1 < len(sys.argv):
-    plan_warmup.start(sys.argv[sys.argv.index('--cache')+1], ROOT/'openpilot/selfdrive/modeld/jetlink/jetson_model.json')
 from hud_protocol import HUD_CAPABILITY, HUD_MESSAGE, MAX_HUD_BYTES, HUD_PACKET, HEADER
 from hud_navi import CAPABILITY as NAVI_CAPABILITY, MESSAGE as NAVI_MESSAGE, HostForwarder
 from hud_navi import PUMP_CAPABILITY
@@ -42,10 +58,14 @@ from jetlink.server.session import Session
 from jetlink.server import main as server
 
 
+LAB_BUILD = (Path(__file__).resolve().parents[2] / 'STEERING_LAB').is_file()
+
+
 class DisplayTelemetry:
   def __init__(self, original):
     self.original = original
     self.blinker = None
+    self.study = None
     self.health = health_worker() if Path('/etc/nv_tegra_release').is_file() else None
 
   def read(self):
@@ -56,6 +76,7 @@ class DisplayTelemetry:
     except (OSError, ValueError, KeyError, TypeError):
       pass
     return {**self.original.read(), 'carrot_hud_connected': connected,
+            **({('studyEntry3' if LAB_BUILD else 'study426'): self.study} if self.study is not None else {}),
             **({'carrot_blinker': self.blinker.telemetry()} if self.blinker is not None and self.blinker.worker is not None else {}),
             **({'carrot_health': self.health.read()} if self.health else {})}
 
@@ -75,6 +96,10 @@ class CarrotSession(Session):
 
   def __init__(self, *args, **kwargs):
     super().__init__(*args, **kwargs)
+    # Only the separately signed lab build contains this observer.
+    if LAB_BUILD:
+      from jetlink.park_host import ParkObserver
+      self.host.shadow_view_sink = ParkObserver()
     self.request_chunks = request_chunks.Receiver()
     self.deferred_maps = deferred_map.Receiver()
     self.deferred_negotiated = False

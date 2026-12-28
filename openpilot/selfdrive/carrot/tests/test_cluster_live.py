@@ -217,6 +217,50 @@ def test_live_driving_mode_requires_alive_valid_longitudinal_plan(alive, valid, 
   assert decorated.driving_mode == expected
 
 
+def test_usb_carrot_status_uses_live_controls_even_without_plan():
+  from openpilot.selfdrive.car.parallax_auto import OFF, READY, REQUESTS
+
+  class SM(dict):
+    pass
+
+  source = object.__new__(OpenpilotLiveSource)
+  source._max_lateral_accel = 3.0
+  source._energy_gauge_label = "fuel"
+  source._carrot_navi_media = None
+  source._current_carrot_navi = lambda _now: None
+  cs = SimpleNamespace(parallaxAutoState=READY, carrotCruise=0, softHoldActive=False, brakeHoldActive=False)
+  actuators = SimpleNamespace(parallaxActive=True)
+  sm = source.sm = SM(carState=cs, carControl=SimpleNamespace(actuators=actuators))
+  sm.valid = dict.fromkeys(sm, True)
+  sm.alive = sm.valid.copy()
+
+  def color():
+    return source._with_live_hud_state(standby_state()).carrot_cruise_color
+
+  gray, green = (180, 180, 180, 230), (0, 255, 0, 230)
+  assert color() == gray
+  for section in REQUESTS:
+    cs.parallaxAutoState = section
+    assert color() == green
+    actuators.parallaxActive = False
+    assert color() == gray
+    actuators.parallaxActive = True
+    for flags in (sm.alive, sm.valid):
+      flags["carControl"] = False
+      assert color() == gray
+      flags["carControl"] = True
+      flags["carState"] = False
+      assert color() is None
+      flags["carState"] = True
+  cs.carrotCruise = 1
+  cs.parallaxAutoState = OFF
+  assert color() is None
+  cs.parallaxAutoState = 0
+  assert color() == green
+  cs.softHoldActive = True
+  assert color() is None
+
+
 def test_live_cluster_avoids_unused_gps_subscriptions_after_trace_removal() -> None:
   assert "livePose" in LIVE_SERVICES_BASE
   assert "gpsLocationExternal" not in LIVE_SERVICES_BASE
@@ -340,3 +384,45 @@ def test_live_hud_exposes_conditional_vehicle_curve_ramp_and_junction(
   assert decorated.vehicle_navi_curve_speed_kph == exp_speed
   assert decorated.vehicle_navi_curve_is_ramp == exp_ramp
   assert decorated.vehicle_navi_junction_badge == exp_badge
+
+
+def test_carrot_plus_requires_live_lateral_acceptance():
+  from types import SimpleNamespace
+  from openpilot.selfdrive.carrot.cruise_display import carrot_cruise_label, SECTION
+
+  class Stream(dict):
+    pass
+
+  assert carrot_cruise_label(SimpleNamespace()) == "Carrot"
+  sm = Stream(carState=SimpleNamespace(parallaxAutoState=SECTION),
+              carControl=SimpleNamespace(latActive=True, actuators=SimpleNamespace(parallaxActive=True)),
+              controlsState=SimpleNamespace(parallaxSteeringActive=True))
+  sm.valid, sm.alive = dict.fromkeys(sm, True), dict.fromkeys(sm, True)
+  assert carrot_cruise_label(sm) == "Carrot+"
+  sm.alive["controlsState"] = False
+  assert carrot_cruise_label(sm) == "Carrot"
+
+
+def test_corner_warning_requires_fresh_drive_inputs_and_supports_old_messages():
+  class SM(dict):
+    pass
+
+  source = object.__new__(OpenpilotLiveSource)
+  sm = source.sm = SM(carState=SimpleNamespace(gearShifter="drive"), modelV2=SimpleNamespace(meta=SimpleNamespace()),
+                      radarState=SimpleNamespace())
+  sm.alive = dict.fromkeys(sm, True)
+  sm.valid = dict.fromkeys(sm, True)
+  sm.recv_time = dict.fromkeys(sm, 10.0)
+  sm.logMonoTime = dict.fromkeys(sm, 10_000_000_000)
+  assert source._corner_blocked(10.1) == (False, False)
+  sm["modelV2"].meta.cornerBlockedRight = True
+  assert source._corner_blocked(10.1) == (False, True)
+  for service in sm:
+    for field, stale in ((sm.valid, False), (sm.alive, False), (sm.recv_time, 9.0), (sm.logMonoTime, 9_000_000_000)):
+      old = field[service]
+      field[service] = stale
+      assert source._corner_blocked(10.1) == (False, False)
+      field[service] = old
+  for gear in ("park", "reverse", "neutral"):
+    sm["carState"].gearShifter = gear
+    assert source._corner_blocked(10.1) == (False, False)

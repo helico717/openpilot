@@ -13,7 +13,7 @@
       "kind": "bundle",
       "source": "src/entries/drive.js",
       "path": "js/generated/drive.js",
-      "hash": "ef9779ed854e6ce0e3ad2ca00e9a80eba912dec27b7920bf5bae20c894d951d1"
+      "hash": "ad179b478478372e83df0774b2f40694be0abc28179bbb802811dd84d4367591"
     },
     {
       "id": "replay.runtime",
@@ -34,14 +34,14 @@
       "kind": "bundle",
       "source": "src/entries/tools.js",
       "path": "js/generated/tools.js",
-      "hash": "59b623357aad5ab21df173b513d7783876264b50bbf2533e8ba8ee47b539d667"
+      "hash": "806f99e405314e75b52506a10d099da4b6979d6e311191ac9c4b18052cf1cc22"
     },
     {
       "id": "logs.runtime",
       "kind": "bundle",
       "source": "src/entries/logs.js",
       "path": "js/generated/logs.js",
-      "hash": "60e287a63316665bda9059928c7f2371f781180beecdd2068e8401929abf419b"
+      "hash": "94433359fa4c81311cc2c3020d890c8c0577b24bbbeb03b40b3efe8c69bbadcf"
     },
     {
       "id": "terminal.runtime",

@@ -1,121 +1,269 @@
-## 2026-11-30 — Read ID.4 road limit directly from id4ClusterLimits in card
+# 당근파일럿 주요 업데이트
 
-- Remove fork-only `roadSpeedLimit @24` from `CarControl.HUDControl` in `opendbc_repo/opendbc/car/car.capnp` and restore `signalStopObject @24` to match upstream ordinals.
-- Subscribe to `id4ClusterLimits` in `openpilot/selfdrive/car/card.py` and pass `id4_road_limit_kph` (gated on `carrotMan` and `id4ClusterLimits` `alive` + `valid`) directly to Volkswagen `CarController`.
-- Updated `tools/test_id4_navigation_hud.py`, `tools/test_id4_speed_notices.py`, and `tools/test_id4_speed_notices_native.py`. Desktop HUD and classification suites: 18 passed. Native `capnp` test not run on Windows; real-car verification pending.
+공개 브랜치 [`carrot-wip`](https://github.com/ajouatom/openpilot/commits/carrot-wip/)에서 사용자가 체감할 만한 변경을 최신순으로 정리합니다. 날짜는 한국 시간 기준입니다.
 
-## 2026-11-30 — Separate ID.4 cluster limits from upstream navigation
+## 2026년 12월 28일
 
-- Resolve the source collision in upstream sync run 46238127710. Publish display-only road and enforcement limits on the reserved id4ClusterLimits event, require a live valid source at the HUD, and leave CarrotMan ordinals 37 onward for upstream.
-- Python LogReader splits legacy CarrotMan records from the 13 verified fork revisions (including 9de3e06c) by initData.gitCommit. For unidentified recordings, use the producing revision's schema. Original log bytes are preserved.
-- Desktop HUD and classification suites: 18 passed. Native wire/DBC tests run in ID4 navigation display CI. ID4 job 141399896204 passed 22 tests. Sync run 46238127710 (attempt 2) succeeded and published cd5e3479 with upstream 898e797b. Added segment-level coverage for old and new wire data on the merged branch. Vehicle installation and physical display verification are pending.
+### 테슬라와 외부 연산 연결
 
-## 2026-11-14 — Retire TM_01 parked lock experiment
+- [테슬라 Model 3/Y](docs/user/ko/tesla.md)에서 링으로 순정 크루즈 설정속도를 조절하거나 계기판 표시 오차를 보정할 수 있습니다. 우측 휠과 레버 동작 지정, 방향지시등과 연동한 사각지대 알림도 추가했습니다. 새 기능은 기본으로 꺼져 있으며 실차 검증이 필요합니다.
+- 차량 설정에서 Jetlink 연결 방식을 자동, USB 직접 연결, iOS 유선, 끔 중에서 선택할 수 있습니다. 기본은 자동이며 변경 후 재시작해야 합니다.
 
-- Owner ended research and requested rollback preparation. Removed trial CLI/tests/CI, pandad lease handling and safety mode35/Classic-CAN/queue exceptions. Five modified runtime sources restored byte-for-byte to2f71f8b0d; all other pre-existing work retained.
-- Technical report retained and marked historical. No runtime result files or evidence deleted. Validation and publication status recorded in companion carrot-ha CHANGELOG and rollback report.
-- Git-only user update/reboot applies matching firmware through normal startup. No Comma access, source copy, CAN TX, firmware flash or reboot performed by the agent.
+### 주행 기록
+- 부팅할 때 이전 녹화에서 남은 잠금 파일을 정리합니다. 저장 공간이 부족할 때 오래된 구간이 잠금 때문에 남고 최근 구간이 먼저 지워지던 문제를 수정했습니다.
 
-## 2026-11-04 — Charging record quality CI passed
+### 모던 주행화면
+- 모던 화면을 선택했을 때 소스에 맞는 실행 파일이 없으면 부팅 중 기기에서 빌드합니다. Rust 도구가 없으면 처음에 약 100MB를 내려받으므로 부팅이 길어질 수 있습니다.
+- 빌드하지 못하면 호환성 검사를 통과한 이전 모던 화면을 사용합니다. 사용할 수 있는 파일이 없으면 기존 주행화면으로 돌아갑니다.
 
-- Published code27e02e26baa3c905f6de484fa501912ab2404639 on carrot-wip-model_selector-ha. Dedicated Linux charging-record CI41765211369 completed success: https://github.com/helico717/openpilot/actions/runs/41765211369 . Remote SHA matched before recording this result.
-- Existing unrelated camera2/sync1 desktop failures remain documented separately. Companion report/HA reason preservation published as carrot-ha06cbfc5; home VPN unavailable, so HA direct application and owner vehicle Git Pull/reboot remain pending. No IQ publication, vehicle source SSH/SCP edits, reboot or release.
+## 2026년 12월 27일
 
-## 2026-11-04 — Charge completeness: normal departure and missing measurements
+### 캐스퍼 EV
+- 순정 SCC·FCA 오류와 앞차 정보 끊김·고정 신호는 로그에 남깁니다. 이 신호만으로 주행 보조를 해제하거나 재활성화를 차단하던 캐스퍼 EV 전용 처리를 제거했습니다. 공통 CAN 오류 처리는 유지합니다.
 
-- User request: preserve a normal charge-to-drive boundary as complete; use partial only for missing/invalid collection evidence and explain its cause. Legacy energy-led collector could mark a normal departure partial before closing a session; current CAN-led recorder already avoids that condition.
-- Add deduplicated partial_reasons and detect measurement gaps across collector downtime/restarts even without update(None). Same-mode reconstructed gaps remain unknown time and partial, not confirmed collection. Track missing battery energy separately from stable quantized energy. Preserve driving boundaries and never credit a driving energy sample.
-- Files: openpilot/selfdrive/carrot/ha/charge_recorder.py and tests/test_charge_quality.py. Companion carrot-ha preserves reason metadata and provides a historical replay report/tool. User confirmed carrot-wip-model_selector-ha (not IQpilot). Charge tests20 + existing CAN recorder9 + polling4 pass. Full121 tests:118 pass; camera2/sync1 failures also reproduce on the unchanged HEAD baseline. Actual archive replay26 sessions preserves energy; five old partial flags reproduce the normal-departure pattern; archive-only gaps remain inconclusive. No vehicle edits/install/reboot. Git-only publication pending.
+### 당근웹과 모던 주행화면
+- 기존 외부 프로그램에서 같은 주소로 차량 데이터와 전방 영상을 구독할 수 있습니다. 새 JSON 구독도 지원합니다. 별도 인증 없이 위치와 영상을 받을 수 있으므로 신뢰하는 네트워크에서 사용하세요.
+- 아이폰에서 설정 저장과 업데이트 요청이 거절되는 문제를 수정했습니다. 이전에 저장한 값이 현재 범위를 벗어나도 설정 화면이 열립니다.
+- 새 당근웹에서 터미널 재연결과 복사를 개선하고 원격 지원과 6999번 복구 화면을 추가했습니다. 원격 지원은 신뢰하는 상대에게만 허용하고 사용 후 종료하세요.
+- 모던 주행화면에서 급커브와 언덕의 경로·차선 표시, 좁은 화면의 앞차 표시 위치, 야간 신호등과 글자 가독성을 개선했습니다.
+- 로그 구간을 펼치면 미리보기가 커지고 화면 높이에 따라 최대 10개를 표시합니다. 정렬을 선택한 적이 없으면 최신 구간부터 보입니다.
 
-# Changelog
+## 2026년 12월 26일
 
-## 2026-11-07 — Separate ID.4 road recognized and enforcement ahead notices
+### 앞차에 가까워질 때 감속 보정
+- 당근파일럿이 가감속을 제어하는 일반 ACC에서 레이더로 추적 중인 앞차와의 거리가 목표보다 짧고 계속 가까워지면 기존 감속을 조금 더 보강합니다.
+- 업데이트 후 재시작하면 별도 설정 없이 적용됩니다. 순정 크루즈와 Parallax 제어 중에는 적용하지 않습니다.
 
-- Request: valid external road limits should briefly show recognized even with ACC
-  inactive; camera/section warnings should show ahead with their own original limit.
-- Add independent display fields through navigation producer, cereal, controls and
-  HUD. Keep initial/fallback/stale road values out, classify enforcement separately,
-  preserve raw signs without control factors, and expire hidden road changes.
-- Road banner40 HUD frames (~2.4s), no inactive control icon; real ACC status and
-  steering/longitudinal commands unchanged. No Panda/forwarding changes.
-- Optional MK1 parked probe: primary text36/44/45 only, P/near-zero speed/inactive
-  ACC+lateral/fault/event guards,2s expiry, boot binding, matched status, cancellation.
-  No live request sent; software packing is not vehicle rendering confirmation.
-- Files: navigation_hud, carrot_serv, custom/car schemas, controlsd, MEB controller/
-  packer/probe, focused tests, sync regression gate, CI and docs/id4_speed_notices_20261107.md.
-- Validation: local20 tests (6 existing+11 new+3 real schema/DBC), including20 real DBC/state/
-  event combinations and6 exact-bit probe/restore combinations, schema roundtrips,
-  Python syntax and Git whitespace checks pass. Dedicated Linux CI added.
-  Vehicle installation/rendering remains pending.
-- Delivery: Git-only carrot-wip-model_selector-ha publication; user pull/reboot.
-  No device source copying, physical CAN test or reboot by the agent.
+### Jetson Parallax V4.2.25와 선택형 조향 비교
+- Springbock과 NOO v8의 조향·가감속 예측이 달라집니다. 주차 후 콤마와 Jetson을 함께 업데이트하고 재시작하세요. 급커브나 회전에서 차선을 벗어날 수 있습니다.
+- 콤마4와 USB로 연결한 NOO v8에서는 별도 동의 후 광각·실내 창문 영역과 아이오닉 5 학습 모델을 비교할 수 있습니다. 기본 꺼짐이며 비교 결과는 차량 제어에 쓰지 않습니다. [참여 방법과 저장 범위](openpilot/selfdrive/modeld/STEERING_RESEARCH.md#lab425)
 
+### 콤마 3 내장 판다 USB 통신 복구
+- 시작할 때 내장 판다가 USB에 잡혀도 응답이 계속 없으면 오프로드 상태에서 리셋을 먼저 시도합니다. 실패가 이어지면 장치와 펌웨어를 확인한 뒤 DFU 복구를 한 번 시도합니다.
+- 복구 중에는 전원을 유지하고, 판다가 정상 연결되기 전까지 주행 보조를 사용하지 마세요.
 
-## 2026-11-03 — Full 4-bit LDW_Texte experiment range
+### 콤마 3 내장 판다 부팅 오류 수정
+- 송신 지연 계측이 추가된 버전에서 F4 판다의 메모리 영역이 겹쳐 부팅에 실패할 수 있는 문제를 수정했습니다. 정차 상태에서 수정본으로 업데이트 후 판다 연결을 확인하세요.
 
-- User clarified that1..9 was illustrative and explicitly requested all raw values0..15. Added text0..text15 as individual profiles;0 is neutral,4/8 defined warnings, other meanings unverified.
-- Same1s default expiry, restoration and existing-warning preservation. No automatic sweep, CAN ID/control/Panda changes, or startup request.
-- Validation:10 focused real-DBC tests now cover all22 profiles and exact text range0..15; CLI list and diff checks pass. No additional vehicle trial performed. Docs-Not-Needed: internal operator experiment without settings changes.
+### 현대·기아·제네시스 CAN 통신 복구 시 명령 처리
+- 일반 CAN과 CAN-FD에서 판다 송신이 100ms 이상 밀리면 복구 시점까지 대기 중인 조향·가감속 명령을 버려 한꺼번에 전송되지 않도록 했습니다. 판다 펌웨어 업데이트 후 적용됩니다.
+- 통신 오류 자체를 해결하는 변경은 아닙니다. 통신 경고가 발생하면 직접 운전하세요.
 
-## 2026-11-03 — Explore user-selected LDW_Texte values
+### 새 당근웹과 모던 주행화면 (실험 기능)
+- 콤마 3·3X·4에서 **설정 → 화면 표시 → 밝기·주행화면**의 **당근웹 선택**과 **온로드 그래픽**을 각각 `1`로 바꾸면 원하는 기능을 따로 사용할 수 있습니다. 기본값은 모두 기존 화면(`0`)입니다. 주차 중 변경 후 기기를 재부팅하세요.
+- [새 당근웹](docs/user/ko/carrot-web.md#web-version)은 포트 7000에서 열립니다. 업데이트와 백업·복원은 시스템 메뉴에 있습니다. AR 표시와 외부 터미널 원격 지원은 기존 웹에서 사용하세요. 복구 포트 6999는 유지됩니다.
+- [모던 주행화면](docs/user/ko/settings.md#화면-표시)은 속도, 차로, 회전 안내와 경고 배치를 바꿉니다. 홈과 설정은 그대로입니다. 주차 상태에서 경고 표시와 터치 반응을 먼저 확인하세요.
 
-- User explicitly authorized adding raw values1,2,3,5,6,7,9 to the existing one-field display experiment after warning8/4 worked and three left-field trials showed no visible response. Meanings remain unknown on MEB; do not label these as navigation presets.
-- Added exactly seven allowlisted profiles; same1s default expiry and normal restoration. No generic numeric send, automatic sweep, new CAN IDs, Panda or control changes.
-- Validation:10 real-DBC packer tests cover all15 profiles and explicit text allowlist1..9; CLI help and syntax checked. Seven new values not yet vehicle-tested; user Git update/reboot required.
-- Docs-Not-Needed: internal operator experiment; no settings/catalog changes. See docs/idlight_warning_probe_20261103.md.
+### 디스코드 장비 인증 (실험 기능)
+- 콤마 3·3X·4와 호환 클론에서 인터넷 연결 후 차량 시동을 끄고 **설정 → 기기 → Discord 인증**을 선택하세요.
+- 디스코드 인증 채널에서 본인에게 표시된 6자리 코드를 5분 안에 입력하면 인증 서버(g4nas.my)로 코드와 동글 ID를 보냅니다.
+  동글 ID가 없는 장비는 하드웨어 시리얼에서 만든 식별값을 사용합니다. 관리자 승인 후 당근멤버 역할이 부여됩니다. 중복 또는 식별 불가 시 기존 사진 인증을 이용하세요.
+- 검토 대기는 관리자 승인 전 상태입니다. Check code는 코드 확인, Use photo는 사진 인증, Try again은 재시도를 뜻합니다.
 
-## 2026-11-03 — ID.4 LDW display-field isolation probe
+### 현대·기아 일반 CAN 차량의 MODE 리미트 동기화
+- 코나 일렉트릭 1세대처럼 MODE로 크루즈와 순정 리미트를 전환하는 차량에서 리미트가 풀리지 않을 때 사용하는 선택 기능입니다. 오픈파일럿 종방향 제어를 쓰는 차량에서만 적용되며 기본값은 꺼짐입니다. 변경 후 다시 시작하세요.
+- 켜면 리미트 선택 시 크루즈 메인이 꺼지고 조향 보조도 해제될 수 있습니다. [버튼 설정 안내](docs/user/ko/buttons-presets.md#button-modes)
 
-- User requested preparing one-field remote experiments from the working hands-on warning path, with actual transmission only after an explicit send instruction. Added an optional ID4 MK1-only existing LDW_02 packer hook and a Git-managed request/check/status/cancel CLI.
-- Profiles cover defined takeover text8/text4 and separate left/right lane/warning fields. Default1s expiry restores normal generator values; no startup request, independent sender, control CAN, Panda safety or forwarding changes. Runtime state outside Git. No speed/brake gate added.
-- Nine real-DBC/packer desktop tests pass, including bit-mask preservation, expiry, passive check, malformed/replay rejection and existing-warning preservation. Windows Params import shim only. Physical device installation, request handling and visible ID.Light responses remain unverified. No vehicle CAN/UDS test sent. This is cause-isolation preparation, not discovery of navigation animation IDs.
-- Details: docs/idlight_warning_probe_20261103.md. Docs-Not-Needed: internal experiment without user settings/catalog changes.
+### 주행화면 녹화
+- 화면이 느려지거나 인코더가 일부 프레임을 건너뛰어도 실제 화면을 그린 시각에 맞춰 재생합니다. 녹화를 끝낼 때 이미 대기 중인 프레임도 같은 파일에 기록합니다.
 
-## 2026-11-03 — Temporary onroad HA terminal opt-in
+### 당근웹 업데이트와 복구
+- Git Pull은 이력이 갈라졌을 때 파일을 초기화하기 전에 중단합니다. Git Sync는 원격 갱신이 성공한 뒤에만 현재 브랜치 외의 로컬 브랜치를 삭제합니다. 미리 작업을 백업하세요.
+- Git Reset에서 현재 버전의 파일을 오프라인으로 복구할 수 있습니다. Reset Repo는 교체할 브랜치를 고른 뒤 최종 확인을 받습니다.
+- 주행 모델을 저장한 뒤 상태 조회만 실패하면 저장 완료와 재확인 안내를 표시합니다.
 
-- User explicitly requested temporary onroad remote terminal access without speed or brake conditions for ID.Light testing.
-- Added boot-scoped enable/disable/status CLI under selfdrive/carrot/ha/terminal_onroad.py; runtime state stays outside Git. Default off; reboot or disable restores offroad-only access.
-- Agent reports actual offroad separately from the explicit override. Existing authentication, single-controller lease and input limits remain enforced by HA.
-- Validation: 9 terminal/override tests pass on desktop. Companion HA real-WebSocket tests 5 pass. No CAN/UDS transmission, physical onroad test or device installation performed. User clean pull/reboot required; enable only after reboot.
+### 휴대폰 시간대 반영
+- 기기 시계가 이미 정확해도 앱에서 새 시간대를 받으면 현지 시각을 갱신합니다. 시간대 정보가 없을 때는 기존 지역을 유지합니다.
 
-## 2026-11-03 — ID.4 cluster display catalog
+## 2026년 12월 23일
 
-- User requested a complete explanation of the factory-cluster messages, icons,
-  numeric fields, unused mappings and stock-relayed warnings, plus HA terminal update guidance.
-- Added `docs/id4_cluster_display_catalog_20261103.md`, audited against runtime
-  `cd5bfae1a`, MEB controller/packer/controls, values, speed table and MK1 DBC.
-- Includes all primary/secondary ACC text enums as explicitly dormant protocol choices;
-  separates automatic OP events from stock EA relay and unknown/unverified rendering.
-- Validation: source/DBC cross-check; appendix entry counts checked programmatically;
-  Markdown links and Git whitespace checked. Documentation only; no new runtime test,
-  version bump, vehicle installation, restart or physical CAN transmission.
-- Delivery: documentation commit on `carrot-wip-model_selector-ha`; no separate
-  vehicle update required for the catalog. Remote publication verified in task report.
+### Jetson Parallax V4.2.14
 
-## 2026-11-03 — ID.4 navigation camera notice while ACC is inactive
+일반 Springbock과 NOO v8의 Parallax를 업데이트했습니다. 최근 주행과 운전자 개입 사례를 추가로 학습해 조향과 가감속 예측이 달라질 수 있습니다. 당근에서는 Parallax가 지도 없이 작동하며 NOO v8의 경로 입력은 유지됩니다. 갑작스러운 차로 변경과 회전, 잘못된 차로에서의 진출 시도, 고속도로 차로 이탈과 보행자 앞에서 정지하지 못하는 문제에 주의하세요. 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요. [모델 변경과 주의 사항](docs/user/ko/cruise-gap.md#carrot-cruise)
 
-- Request/reason: show the cluster's speed-camera/section-control "ahead" notice
-  whenever valid navigation enforcement data is received, independent of ACC engagement.
-- Runtime: `opendbc_repo/opendbc/car/volkswagen/carcontroller.py` now selects camera
-  event 4 before the ACC active/override gate; `mebcan.py` includes its speed-limit
-  enumeration in inactive states. Real ACC status/enabled flags and actuation are unchanged.
-- Freshness: `openpilot/selfdrive/controls/controlsd.py` forwards camera data only
-  while carrotMan is alive/valid and activeCarrot >= 2. Bump type 22 remains excluded.
-  Existing navigation source timeout behavior is retained; disconnect is not instantaneous.
-- Scope: existing MEB openpilot-longitudinal HUD path only. Stock longitudinal,
-  passive/dashcam mode and a powered-off Comma do not acquire a new HUD transmit path.
-  Road-limit "recognized" and turn/curve events retain their engagement conditions.
-- Upstream preservation: `.github/scripts/sync_upstream_model_selector.sh` runs
-  `tools/test_id4_navigation_hud.py` before committing/pushing an upstream merge.
-  A regression aborts the merge; existing source-conflict abort behavior is retained.
-- Validation: six stdlib desktop regression tests pass, including inactive/main-off,
-  standby, active, override, fault status, clearing, camera priority, other-event gating,
-  stock-longitudinal exclusion and stale/invalid navigation. Reverting each of the three
-  runtime files separately makes the regression suite fail. Python AST parsing,
-  bash syntax and Git whitespace checks pass. Isolated Git integration fixtures verify
-  successful preservation, regression abort and source-conflict abort (3/3).
-- Test limits: production controller/packer-value code runs with hardware/native imports
-  substituted; native CAN binary encoding and physical cluster rendering are unverified.
-- Deployment artifact: Git source commit on `carrot-wip-model_selector-ha`. Vehicle
-  installation remains pending; no live file changes, CAN transmission or reboot.
-  User applies Git pull/reboot; remote publication is verified in the task report.
+### Jetson Parallax V4.2.13
+
+일반 Springbock과 NOO v8의 Parallax를 업데이트했습니다. 당근에서는 Parallax가 지도 없이 작동하며 NOO v8의 경로 입력은 유지됩니다. 갑작스러운 차로 변경과 회전, 잘못된 차로에서의 진출 시도, 고속도로 차로 이탈과 보행자 앞에서 정지하지 못하는 문제에 주의하세요. 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요. [모델 변경과 주의 사항](docs/user/ko/cruise-gap.md#carrot-cruise)
+
+### Jetson Parallax V4.2.12
+
+일반 Springbock과 NOO v8에서 진행 방향과 운전자 개입 정보를 보정해 학습한 모델을 사용합니다. 조향과 가감속 예측이 달라질 수 있습니다. 방향지시등·후진 요청 알림은 추가되지 않습니다. 고속도로 차로 이탈과 보행자 앞에서 정지하지 못하는 문제에 주의하세요. 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요. [모델 변경과 주의 사항](docs/user/ko/cruise-gap.md#carrot-cruise)
+
+### Jetson Parallax V4.2.11
+
+일반 Springbock과 NOO v8에 최근 주행과 운전자 개입 사례를 추가로 학습한 모델을 적용했습니다. 조향과 가감속 예측이 달라질 수 있습니다. 고속도로 차로 이탈과 보행자 앞에서 정지하지 못하는 문제에 주의하세요. 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요. [모델 변경과 주의 사항](docs/user/ko/cruise-gap.md#carrot-cruise)
+
+### Jetson Parallax V4.2.10
+
+일반 Springbock과 NOO v8의 주행 모델을 업데이트했습니다. 수동 운전과 운전자 개입 사례로 개인화 학습 데이터를 다시 구성해 조향과 가감속 예측이 달라질 수 있습니다. 고속도로 차로 이탈과 보행자 앞에서 정지하지 못하는 문제에 주의하세요. 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요. 선택형 조향 연구는 V4.2.7을 유지합니다. [모델 변경과 주의 사항](docs/user/ko/cruise-gap.md#carrot-cruise)
+
+## 2026년 12월 22일
+
+### Jetson Parallax V4.2.9
+
+일반 Springbock과 NOO v8의 주행 모델을 업데이트했습니다. V4.2.7 데이터를 사용하며 개인화 학습 때 각 묶음의 3분의 1을 운전자 개입 사례로 고정했습니다. 조향과 가감속 예측이 달라질 수 있습니다. 고속도로 차로 이탈과 보행자 앞에서 정지하지 못하는 문제에 주의하세요. 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요. 선택형 조향 연구는 V4.2.7을 유지합니다. [모델 변경과 주의 사항](docs/user/ko/cruise-gap.md#carrot-cruise)
+
+### Jetson Parallax V4.2.8
+
+일반 Springbock과 NOO v8의 주행 모델에 고속도로 운전자 개입 사례 75건을 추가로 학습한 버전을 적용했습니다. 조향과 가감속 예측이 달라질 수 있습니다. 고속도로 차로 이탈과 보행자 앞에서 정지하지 못하는 문제에 계속 주의하세요. 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요. 조향 연구 참여 설정은 유지되며 연구용 모델은 V4.2.7입니다. [모델 변경과 주의 사항](docs/user/ko/cruise-gap.md#carrot-cruise)
+
+### 조향 연구 참여 옵션 추가
+
+콤마4와 Jetson Springbock NOO v8에서 수동 조향과 모델 예측을 비교할 수 있습니다. 기본값은 꺼짐이며 연구 결과는 차량 제어에 쓰이지 않습니다. 참여자가 직접 저장한 요약만 선택적으로 공유할 수 있습니다. [참여 방법과 수집 항목](openpilot/selfdrive/modeld/STEERING_RESEARCH.md)
+
+### Jetson Parallax V4.2.6 복귀와 콤마4 방향지시등 표시
+
+[공식 변경](https://github.com/commaai/openpilot/commit/4d765456de0b40ce88dd58524ccafd820aea5fa9)에 맞춰 일반 Springbock과 NOO v8 모두 V4.2.7에서 V4.2.6으로 돌아왔습니다. V4.2.7을 설치했다면 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요. 설정은 유지됩니다. 고속도로에서 차로를 벗어나거나 보행자 앞에서 멈추지 않을 수 있습니다.
+
+콤마4에서는 Parallax가 조향할 때 한쪽 방향지시등을 켜면 **Blinker seen**과 방향 아이콘이 표시됩니다. 기존 경고와 차로 변경 안내가 우선합니다. [모델 변경과 주의 사항](docs/user/ko/cruise-gap.md#carrot-cruise)
+
+### 정체 구간 추종과 크루즈 복귀
+
+안전 모드에서도 설정한 추종응답성을 유지합니다. 차간 1단계와 응답성 5에서 서행 중 여유가 있을 때만 추종 목표를 조금 줄입니다.
+
+openpilot이 가감속을 제어하고 레이더가 감속 중인 앞차를 계속 확인하면 크루즈 복귀 직후 가속을 줄이는 실험적 보정을 적용합니다. 저속에서는 오토크루즈 1과 크루즈ON거리를 함께 사용하면 자동 복귀가 빨라질 수 있습니다. 초기 설정은 그대로입니다. [적용 조건과 제한](docs/user/ko/cruise-gap.md#stop-resume)
+
+### Jetson Parallax V4.2.5
+
+일반 Springbock과 NOO v8에 주행 데이터 82분을 추가해 재학습한 모델을 적용했습니다. 조향과 가감속 예측이 달라질 수 있습니다. 고속도로에서 차로를 벗어나거나 보행자 앞에서 멈추지 않을 수 있습니다. 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요. [모델 변경과 주의 사항](docs/user/ko/cruise-gap.md#carrot-cruise)
+
+## 2026년 12월 21일
+
+### 콤마3·3X 신호등 영상 분석 및 표시 복구
+
+1928×1208 전방 카메라에서 신호등 추적이 중단되던 오류를 수정했습니다. 업데이트 후 재부팅하고 [신호보조 모드](docs/user/ko/speed-deceleration.md#traffic-light)를 1 또는 2로 설정하면 신호색을 표시합니다. 이 카메라에서는 영상 분석 결과를 출발 제한이나 감속에 사용하지 않습니다.
+
+### Jetson NOO v8 사용 중 모델 중단 수정
+
+Springbock NOO v8에서 [Parallax](docs/user/ko/cruise-gap.md) 조향 상태가 바뀔 때 `modeld`가 종료돼 통신과 위치 추정 경고가 이어질 수 있던 오류를 수정했습니다. 정차 후 콤마를 업데이트하고 재부팅하세요. 기존 설정과 Jetson 모델은 그대로 유지됩니다.
+
+### 차로 변경과 회전 직후 조향
+
+[당근크루즈](docs/user/ko/cruise-gap.md) 모드 2·3에서 차로 변경 중이거나 운전자 조향이 감지되면 기본 조향을 사용합니다. 회전 직후 다시 같은 쪽으로 꺾으려는 요청을 제한하고 고속 직선의 작은 조향 변화를 부드럽게 처리합니다. [ATC](docs/user/ko/lane-change.md)는 회전 지점 40m 이내에서 대기 중인 자동 차로 변경보다 회전 판단을 우선합니다. 콤마 재부팅 후 적용되며 기존 설정은 유지합니다. Parallax는 실험 기능입니다.
+
+### Jetson Parallax V4.2.2
+
+[고속 차로 중앙 보정 설정](docs/user/ko/cruise-gap.md)을 크루즈 → 당근 크루즈에 추가했습니다. 기본은 켜짐이며 끄면 차로 중앙 보정만 서서히 사라집니다.
+
+일반 Springbock과 NOO v8 모두 장거리 고속도로 주행 중 운전자 개입 사례를 추가해 개인화 단계만 다시 학습한 모델을 사용합니다. 조향과 가감속 예측이 달라질 수 있습니다. 고속도로에서 차로를 벗어나거나 보행자 앞에서 멈추지 않을 수 있습니다. 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요. [모델 변경과 주의 사항](docs/user/ko/cruise-gap.md)
+
+### Jetson Parallax V4.2.1
+
+일반 Springbock과 NOO v8에 운전자 개입 사례를 추가 학습한 모델을 적용했습니다. 조향과 가감속 예측이 달라질 수 있습니다. 고속도로에서 차로를 벗어나거나 보행자 앞에서 정지하지 않을 수 있습니다. 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요. [모델 변경과 주의 사항](docs/user/ko/cruise-gap.md)
+
+### CarrotAssist에서 모델 변경 창을 닫을 때 앱이 종료되던 문제 수정
+
+안드로이드에서 뒤로가기 버튼이나 가장자리 제스처를 쓰면 모델 변경, 블루투스, OBD 진단, 설정 변경 이력, 블랙박스 다운로드 창만 닫힙니다. 차량 선택에서 차종 목록을 보고 있다면 제조사 목록으로 돌아갑니다. 앱 상단의 기기 이름을 눌러 CarrotAssist를 0.2.14로 업데이트하세요. 차량 업데이트는 필요 없습니다. [앱 안내](tools/carrot_android/README.md)
+
+### Jetson NOO v8 처리 시간 단축
+
+콤마의 영상 복사와 USB 전송 처리를 줄이고, Jetson이 기본 모델을 실행하는 동안 NOO v8의 지도 입력을 준비합니다. 모델 가중치와 제어 조건은 그대로입니다. 주차 후 콤마와 Jetson을 함께 업데이트하세요. [사용 조건과 주의사항](docs/user/ko/cruise-gap.md)
+
+### Jetson Parallax V4.2.0과 고속 차로 중앙 보정
+
+일반 Springbock과 NOO v8이 전방과 측면의 영상 특징을 함께 읽습니다. Parallax 조향 중 72km/h를 넘으면 차선에 따라 최대 0.3m/s² 범위에서 차로 중앙으로 보정합니다. 고속도로에서 차로를 벗어나거나 보행자 앞에서 정지하지 않을 수 있습니다. 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요. [적용 조건과 주의사항](docs/user/ko/cruise-gap.md)
+
+### Jetson Parallax 입력 처리 최적화
+
+[Parallax](docs/user/ko/cruise-gap.md)를 사용하는 콤마에서 측면 영상 처리 비용을 줄이고, 마이크 입력이 준비되는 동안 소리 특징을 나눠 계산합니다. 일반 Springbock과 NOO v8 모두 첫 프레임 전에 측면 영상 처리 모듈을 미리 불러옵니다. NOO v8에서는 같은 카메라 버퍼를 다시 사용할 때 입력 형식 검사도 줄였습니다. 기존 오디오 입력과 모델 설정은 유지됩니다. 콤마 업데이트 후 재시작하면 적용되며 Jetson 실행부는 그대로 사용합니다.
+
+### Jetson Parallax V4.1.3 철회
+
+[공식 브랜치](https://github.com/commaai/openpilot/commit/b5a30116eb9f16a2bba5f0a3b89505f2e3b8ac24)에서 Model Y의 정차 전 제동 지연과 조향 성능 저하를 보고해 일반 Springbock과 NOO v8 모두 V4.1.2로 복귀했습니다. V4.1.3의 경적 예측 표시는 중단되며 저장한 설정은 유지됩니다. 두 버전은 호환되지 않습니다. 주차 후 시동을 끄고 콤마와 Jetson을 함께 업데이트하세요. [모델 주의 사항](docs/user/ko/cruise-gap.md)을 확인하세요.
+
+### Jetson Parallax V4.1.2
+
+일반 Springbock과 NOO v8에 [Parallax V4.1.2](docs/user/ko/cruise-gap.md)를 적용했습니다. 운전자 개입 사례를 추가하고 학습 자료의 측면 영상 밝기와 방향지시등 입력을 보정했습니다. 교차 차량이 오면 오래 기다리거나 출발할 때 과하게 조향할 수 있습니다. [모델 변경 창](docs/user/ko/carrot-web.md)에서 주의 사항을 확인하세요. 기존 설정은 유지됩니다. 주차 후 콤마와 Jetson을 함께 업데이트하고 재시작하세요.
+
+### Jetson Parallax V4.1.1
+
+일반 Springbock과 NOO v8에 최근 운전자 개입 사례를 추가로 학습한 [Parallax V4.1.1](docs/user/ko/cruise-gap.md)을 적용했습니다. 당근웹 [모델 변경 창](docs/user/ko/carrot-web.md)에서 주의 사항을 확인하고 이전 버전과의 비교를 펼쳐 볼 수 있습니다. 출발할 때 핸들이 과하게 돌아가거나 회전 후 늦게 풀릴 수 있습니다. V4.1.0과 혼용할 수 없으므로 주차 후 콤마와 Jetson을 함께 업데이트하고 재시작하세요.
+
+## 2026년 12월 20일
+
+### Jetson Parallax V4.1.0
+
+일반 Springbock과 NOO v8에서 [Parallax](docs/user/ko/cruise-gap.md)가 영상으로 움직임을 추정하고 좌우 사각지대 신호 이력을 읽습니다. 조향과 가감속이 달라질 수 있습니다. 당근웹의 모델 변경 창에 버전과 주의 사항을 표시합니다. V4.0.7과 혼용할 수 없어 콤마와 Jetson을 함께 업데이트해야 합니다.
+
+### Jetson 모델 변경과 영상 처리
+
+Jetson에 Springbock NOO v8이 실행 중일 때 콤마에서 같은 버전의 일반 Springbock과 Parallax를 요청하면 경로 보정 없이 일반 모델로 연결합니다. 측면 영상과 마이크 입력 준비 시간을 줄이고 지연 측정 항목을 추가했습니다. 설치 후에는 [모델 변경 안내](docs/user/ko/carrot-web.md)에 따라 정차 상태에서 콤마와 Jetson을 함께 업데이트하고 재시작하세요.
+
+### C3X 화면 색상 보정
+
+C3X에서 AGNOS 20.8-carrot-bt1 업데이트 후 화면 전체가 누렇게 보인다는 제보가 있었습니다. AGNOS의 색상 보정 성공 기록이 확인되면 당근 UI에서 같은 보정을 한 번 더 적용하지 않도록 변경했습니다. C3와 C4는 기존 방식을 유지합니다.
+
+### Jetson용 Springbock NOO v8과 Parallax V4.0.7
+
+일반 Springbock과 NOO v8에서 Parallax가 참조하는 과거 영상 16장의 간격을 학습 조건에 맞춰 0.2초에서 0.4초로 수정했습니다. 같은 V4.0.7 표기에서도 조향과 가감속 예측이 달라질 수 있습니다. 이전 V4.0.7을 설치한 경우에도 콤마와 Jetson을 함께 업데이트하세요.
+
+당근웹 **도구 → 모델 변경 → 외부 모델**에 **⚠ 주의 · Springbock NOO v8**을 추가했습니다. 내비 경로에 따라 조향이 달라질 수 있는 실험 모델입니다. 선택할 때 경고를 확인해야 저장됩니다. eGPU에서는 일반 Springbock이 실행됩니다. 기본 선택은 N16 Nav로 유지됩니다.
+
+Jetson 전환 전에 영상 처리를 예열하고 v8에서 측면 영상 처리를 병렬로 실행합니다. Parallax V4.0.7은 이전 프레임을 활용해 예측을 일찍 시작하며 차선·도로 경계와 선행차 예측을 화면에 반영합니다. 모드 3은 시동 때 꺼져 있습니다. LFA 버튼 모드 2에서 짧게 눌러 PX READY를 켜면 조건에 따라 교차로 통과를 보조하고 커브나 정지한 앞차에 접근할 때 감속을 보조합니다.
+
+정차 후 시동을 끄고 인터넷에 연결한 상태에서 콤마와 Jetson을 모두 재부팅하세요. 도로 주행 성능은 검증되지 않았습니다. [모델 선택과 지원 환경](docs/user/ko/carrot-web.md) · [당근 크루즈 모드](docs/user/ko/cruise-gap.md#carrot-cruise)
+
+### 내부 모델에 K-model Nav 추가
+
+당근웹 **도구 → 모델 변경 → 내부 모델**에서 **K-model Nav**를 선택하면 외장 GPU 없이도 경로 영상과 내비게이션 안내를 주행 모델에 입력할 수 있습니다. 기본값은 CD210입니다.
+
+주차 후 콤마를 재부팅하세요. 처음 선택하면 컴파일에 시간이 걸리며, 준비에 실패하면 해당 부팅에서는 CD210을 사용합니다. 기기에서의 처리 속도와 실주행 성능은 아직 검증되지 않은 실험 기능입니다. [주행 모델 선택 안내](docs/user/ko/carrot-web.md)
+
+### Parallax V4.0.4 적용
+
+Parallax를 V4.0.4로 통일하고 버전 선택 메뉴를 없앴습니다. 당근크루즈모드 0·1·2·3과 LFA 당크 레디 사용법은 그대로입니다. 모드 1·2·3은 업데이트 후 가감속과 조향 예측이 달라질 수 있습니다. 모드 1은 가감속과 정지 판단에만 사용합니다.
+
+광각 카메라의 좌우 영상과 최근 약 1.6초 동안의 마이크 소리를 함께 활용합니다. 콤마4가 소리의 주파수별 특징을 계산해 USB로 Jetson에 보냅니다. 원음은 보내지 않습니다. 마이크 입력이 없어도 영상과 주행 정보로 작동합니다.
+
+정차 상태에서 Git Pull 후 콤마4와 Jetson을 모두 재부팅하세요. Jetlink에 **Springbock + Parallax V4.0.4**가 표시되는지 확인하고, 첫 시험은 통제된 장소에서 진행하세요. [설정과 확인 방법](docs/carrot_parallax_guide.ko.md)
+
+### 당근크루즈에 Parallax 모드 추가
+
+콤마4와 Jetson **Springbock** 조합에서 실험 기능인 Parallax를 사용할 수 있습니다. **당근크루즈모드**로 사용 여부와 적용 범위를 정합니다.
+
+| 당근크루즈모드 | 동작 |
+| --- | --- |
+| 0 | 기존 방식 유지 |
+| 1 | 가감속과 정지 판단에 Parallax 사용 |
+| 2 | 모드 1에 조향 보조 추가 |
+| 3 | 당크 레디를 켜 두면 일반 크루즈 주행 중 신호 정지 계획이 있거나 회전·분기 안내가 가까울 때 가감속과 조향 보조. 구간 종료 후 일반 크루즈와 레디 상태로 복귀 |
+
+**모드 3은 부팅할 때마다 꺼진 상태로 시작합니다.** LFA버튼작동모드를 2로 설정하고 LFA를 짧게 누르면 콤마4의 현재 속도 위에 하늘색 **당크 레디**가 표시됩니다. 실제 적용 중에는 녹색 **당크 작동**으로 바뀝니다. 다시 짧게 누르면 자동 전환이 꺼집니다. 레디 버튼으로 일반 크루즈를 켜거나 끄지는 않습니다.
+
+모드 1·2에서는 LFA 버튼 모드가 2일 때 짧게 눌러 당근크루즈를 켜고 끕니다. 설정속도를 바꿔도 당근크루즈가 유지됩니다. [설치와 버튼 사용법](docs/carrot_parallax_guide.ko.md)
+
+### 크루즈 버튼과 P단 종료
+
+- 일부 CAN-FD 차량에서 당근파일럿이 가감속을 제어할 때 GAP 버튼으로 차간거리를 바꿀 수 없던 문제를 수정했습니다.
+- P단에서 CANCEL 버튼으로 기기를 종료하려면 1초 이상 길게 눌러야 합니다. 짧게 눌렀을 때 실수로 꺼지는 일을 줄였습니다.
+
+### Jetson 부팅과 모델 준비
+
+지원되는 Orin Nano Super에서는 기존 SD 이미지를 유지한 채 부팅 설정을 조정하고 모델 읽기와 초기화를 병렬로 처리합니다. 순정 펌웨어 36.4.7과 호환되는 읽기 전용 SD 이미지, 부팅 업데이트 기능이 필요합니다. 처음 모델을 설치하거나 변경할 때는 준비 시간이 더 걸릴 수 있습니다.
+
+### 당근웹에서 차량 진단과 영상 다운로드
+
+- **도구 → 블루투스 연결**에서 호환 ELM327 OBD 동글을 선택하면 차량 정보를 읽고 기록할 수 있습니다. 표시 항목은 차종에 따라 다릅니다.
+- 대시캠에서 시간 범위를 지정해 해당 구간을 통째로 받을 수 있습니다. 구간 메뉴에 운전자 카메라 다운로드도 추가했습니다. 공유 전 영상 범위와 위치 정보를 확인하세요.
+
+## 2026년 12월 19일
+
+### 콤마3X·4 블루투스 지원
+
+콤마3X와 콤마4에 블루투스를 지원하는 AGNOS 20.8을 적용했습니다. 콤마3은 AGNOS 19.8을 유지합니다.
+
+## 2026년 12월 5~17일
+
+### 외부 주행 모델 선택 확대
+
+12월 16일부터 Jetson과 eGPU에서 CD210, Springbock과 함께 Scarab을 선택할 수 있습니다.
+
+### 순정 내비 경로주행과 ATC
+
+- 지원 차량에서 **vNAVI 경로주행**을 켜면 순정 내비에 설정한 목적지의 회전 안내를 ATC에 활용합니다. 외부 내비를 함께 쓰면 외부 안내가 우선합니다.
+- 커브 위치와 목표 속도 차이에 따라 미리 감속하도록 조정했습니다. 가속페달을 놓은 뒤와 짧은 회전 구간의 감속도 개선했습니다.
+- ATC 차로 변경 중 운전자가 반대 방향으로 핸들을 돌리면 차로 변경을 취소합니다. 연속 차로 변경 때는 새로 열리는 우측 차로를 다시 확인합니다.
+
+### 차량 호환성
+
+2027 GV80 PE의 차량 식별과 내비·위치 정보 처리를 추가했습니다. 일부 Tesla Model Y의 Gen2 통신 방식도 인식합니다.
