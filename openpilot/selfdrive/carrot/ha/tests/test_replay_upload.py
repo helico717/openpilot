@@ -88,6 +88,48 @@ class ReplayUploadTest(unittest.TestCase):
       upload.reject(result, self.state / 'realdata', self.state)
     self.assertTrue((result / 'info.json.gz').exists() and (result / 'qcamera.mp4').exists())
 
+  def test_segments_ha_already_has_are_not_converted_again(self):
+    root = self.state / 'realdata'
+    for name in ('new--1', 'new--2', 'new--3'):
+      (root / name).mkdir(parents=True)
+      for file in ('rlog.zst', 'qcamera.ts'):
+        (root / name / file).write_bytes(b'x')
+        os.utime(root / name / file, (time.time() - 100,) * 2)
+    self.result('new--3', 100)  # converted here, not sent yet
+    asked = []
+
+    class Answer:
+      def __init__(self, value):
+        self.value = value
+
+      async def __aenter__(self):
+        return self
+
+      async def __aexit__(self, *args):
+        pass
+
+      def raise_for_status(self):
+        pass
+
+      async def json(self):
+        return self.value
+
+    class Client:
+      def __init__(self, value):
+        self.value = value
+
+      def post(self, url, json, **kwargs):
+        asked.append(sorted(json['segments']))
+        return Answer(self.value)
+    with self.assertRaises(ValueError):
+      asyncio.run(upload.skip_known(Client({}), '', root, self.state))
+    self.assertFalse(service.finished(self.state, 'new--1'))
+    asyncio.run(upload.skip_known(Client({'missing': ['new--2']}), '', root, self.state))
+    self.assertEqual(asked[-1], ['new--1', 'new--2'])
+    self.assertEqual([service.finished(self.state, f'new--{i}') for i in (1, 2, 3)], [True, False, True])
+    self.assertFalse((self.state / 'out' / 'new--2').exists())
+    self.assertFalse((self.state / 'out' / 'new--3' / 'sent').exists())
+
   def test_missing_network_state_is_not_limited(self):
     self.state.mkdir()
     self.assertFalse(upload.limited_network(self.state))

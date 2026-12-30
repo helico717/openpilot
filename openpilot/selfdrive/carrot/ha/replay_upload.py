@@ -15,7 +15,7 @@ import time
 from urllib.parse import quote
 
 from openpilot.selfdrive.carrot.ha.driving_logs import CHUNK, SEGMENT, credential, prepare_video
-from openpilot.selfdrive.carrot.ha.replay_service import DAYS, ROOT, STATE, counts
+from openpilot.selfdrive.carrot.ha.replay_service import DAYS, ROOT, STATE, counts, recent
 
 POLL_S = 30
 COUNT_EVERY = 20  # polls; listing the device is not free
@@ -135,6 +135,27 @@ async def send(client, base, recorded, result, video, working):
       raise ValueError('HA did not commit the segment')
 
 
+def untouched(root, state):
+  """Recordings nothing was done with here yet."""
+  return [item[0].name for item in recent(root) if not (state / 'out' / item[0].name).exists()]
+
+
+async def skip_known(client, base, root, state):
+  """HA may have segments that never came from here, converted elsewhere from a copy: do not convert those."""
+  names = await asyncio.to_thread(untouched, root, state)
+  for start in range(0, len(names), 500):
+    asked = names[start:start + 500]
+    async with client.post(base + '/check', json={'segments': asked}, allow_redirects=False) as response:
+      missing = (await answer(response)).get('missing')
+    if not isinstance(missing, list):
+      raise ValueError('Invalid HA answer')
+    for name in set(asked) - set(missing):
+      result = state / 'out' / name
+      if not result.exists():  # a conversion may have started meanwhile
+        result.mkdir(parents=True)
+        (result / 'sent').touch()
+
+
 def last_note(state):
   try:
     return json.loads((state / 'log.jsonl').read_text().splitlines()[-1])
@@ -152,12 +173,16 @@ async def run(resolved, root=ROOT, state=STATE):
       try:
         items = await asyncio.to_thread(ready, state)
         limited = await asyncio.to_thread(limited_network) and not (state / 'any-network').exists()
-        if polls % COUNT_EVERY == 0:
+        counting = polls % COUNT_EVERY == 0
+        if counting:
           total = await asyncio.to_thread(counts, root, state)
         polls += 1
         report = {'waiting': len(items), 'limited': limited, 'total': total, 'last': await asyncio.to_thread(last_note, state)}
         async with client.post(base + '/state', json=report, allow_redirects=False) as response:
-          enabled = apply_policy(state, await answer(response))
+          policy = await answer(response)
+        if policy.get('enabled') is True and (counting or not (state / 'policy.json').exists()):
+          await skip_known(client, base, root, state)  # before the switch below starts converting
+        enabled = apply_policy(state, policy)
         delay = POLL_S
         if enabled and items:
           names = [result.name for _, result, _ in items[:500]]
