@@ -187,5 +187,33 @@ class ReplayServiceTest(unittest.TestCase):
       service.main(['everything'], self.root, self.state)
 
 
+class WindowTest(unittest.TestCase):
+  def test_only_the_last_two_weeks_are_converted_counted_and_kept(self):
+    with tempfile.TemporaryDirectory() as temp:
+      root, state = Path(temp) / 'root', Path(temp) / 'state'
+      for name, days in (('in--1', 13.9), ('out--1', 14.1)):
+        (root / name).mkdir(parents=True)
+        for file in ('rlog.zst', 'qcamera.ts'):
+          (root / name / file).write_bytes(b'x')
+          os.utime(root / name / file, (time.time() - days * 86400,) * 2)
+      state.mkdir()
+      backlog = service.Backlog()
+      self.assertEqual(backlog.next(root, state).name, 'in--1')
+      self.assertEqual([d.name for d in backlog.items], ['in--1'])
+      self.assertEqual(service.counts(root, state)['recorded'], 1)
+      (state / 'enabled').touch()
+      os.utime(state / 'enabled', (1, 1))
+      (state / 'out' / 'in--1').mkdir(parents=True)
+      (state / 'out' / 'in--1' / 'sent').touch()
+      self.assertIsNone(service.pending(root, state))
+      for name, days in (('gone--1', 13), ('gone--2', 15)):
+        (state / 'out' / name).mkdir()
+        for file in ('info.json.gz', 'qcamera.ts'):
+          (state / 'out' / name / file).write_bytes(b'x')
+          os.utime(state / 'out' / name / file, (time.time() - days * 86400,) * 2)
+      service.prune(root, state)
+      self.assertEqual(sorted(p.name for p in (state / 'out').iterdir()), ['gone--1', 'in--1'])
+
+
 if __name__ == '__main__':
   unittest.main()

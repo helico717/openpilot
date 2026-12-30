@@ -2,7 +2,8 @@
 
 Two independent switches, both files in STATE, which replay_upload sets from the HA switch:
   enabled   convert each segment finished after it was turned on, also while driving
-  backfill  convert everything already on the device, only while parked, then turn itself off
+  backfill  convert what is already on the device, only while parked, then turn itself off
+Only recordings of the last DAYS days are converted, sent and kept.
 Every conversion is a separate, self-limiting process (see replay_extract.Guard), so a
 failure there cannot take down telemetry or the terminal, and its memory is returned
 after each segment.
@@ -32,8 +33,14 @@ IDLE_S = 15
 DEFER_S = 60
 LOG_BYTES = 512 * 1024
 RESCAN_S = 600
+DAYS = 14  # as long as the trip list in HA; HA drops older ones too
 KEEP_BYTES = 4 << 30  # results whose recording is gone; about 1500 minutes
 KST = datetime.timezone(datetime.timedelta(hours=9))
+
+
+def recent(root):
+  oldest = time.time() - DAYS * 86400
+  return [item for item in completed(root) if item[1] >= oldest]
 
 
 def pending(root, state):
@@ -42,7 +49,7 @@ def pending(root, state):
     since = (state / 'enabled').stat().st_mtime
   except OSError:
     return None
-  for directory, recorded, _rlog, _video in completed(root):
+  for directory, recorded, _rlog, _video in recent(root):
     if recorded <= since:
       return None
     if not finished(state, directory.name):
@@ -75,7 +82,7 @@ class Backlog:
 
   def next(self, root, state):
     if not self.items or time.monotonic() - self.listed > RESCAN_S:
-      self.items = [item[0] for item in completed(root) if not finished(state, item[0].name)]
+      self.items = [item[0] for item in recent(root) if not finished(state, item[0].name)]
       self.listed = time.monotonic()
     while self.items and not self.items[0].is_dir():  # deleted to free space meanwhile
       self.items.pop(0)
@@ -89,7 +96,7 @@ class Backlog:
 
 def prune(root, state):
   """A complete result outlives its recording, which openpilot deletes to keep space free.
-  Those are limited to KEEP_BYTES, oldest removed first; incomplete ones go with the recording."""
+  Those are limited to DAYS and KEEP_BYTES, oldest removed first; incomplete ones go with the recording."""
   kept = []
   for result in (state / 'out').iterdir() if (state / 'out').is_dir() else []:
     if not SEGMENT.fullmatch(result.name) or result.is_symlink() or not result.is_dir() or (root / result.name).exists():
@@ -100,8 +107,8 @@ def prune(root, state):
     else:
       shutil.rmtree(result)
   total = sum(size for _, size, _ in kept)
-  for _, size, result in sorted(kept, key=lambda item: item[0]):
-    if total <= KEEP_BYTES:
+  for recorded, size, result in sorted(kept, key=lambda item: item[0]):
+    if total <= KEEP_BYTES and recorded >= time.time() - DAYS * 86400:
       break
     shutil.rmtree(result)
     total -= size
@@ -203,7 +210,7 @@ def run_in_thread():
 
 def days(root, state):
   result = {}
-  for directory, recorded, _rlog, _video in completed(root):
+  for directory, recorded, _rlog, _video in recent(root):
     day = result.setdefault(datetime.datetime.fromtimestamp(recorded, KST).strftime('%Y-%m-%d'), [0, 0, 0, 0])
     output = state / 'out' / directory.name
     sent = (output / 'sent').exists()

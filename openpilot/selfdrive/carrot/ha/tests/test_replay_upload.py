@@ -49,6 +49,7 @@ class ReplayUploadTest(unittest.TestCase):
     self.result('new--9', 160)
     self.result('new--11', 40, files=('hud.json.gz', 'qcamera.mp4'))
     upload.mark_sent(self.result('new--8', 220))
+    self.result('past--1', 14 * 86400 + 60)
     self.assertEqual([result.name for _, result, _ in upload.ready(self.state)], ['new--9', 'new--10', 'old--1'])
 
   def test_sent_segment_frees_its_space_and_is_not_converted_again(self):

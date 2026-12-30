@@ -1,7 +1,7 @@
 """Send converted replay segments to Home Assistant, which also decides whether this runs.
 
 HA answers with a policy; turning it on there starts the two switches of replay_service
-(new segments, and once everything already recorded). About 2.5 MB per recorded minute.
+(new segments, and once those already recorded in the last DAYS days). About 2.5 MB per recorded minute.
 Recordings from before the switch was turned on wait while the connection is metered or
 cellular, unless STATE/any-network exists.
 """
@@ -11,10 +11,11 @@ import asyncio
 import hashlib
 import json
 from pathlib import Path
+import time
 from urllib.parse import quote
 
 from openpilot.selfdrive.carrot.ha.driving_logs import CHUNK, SEGMENT, credential, prepare_video
-from openpilot.selfdrive.carrot.ha.replay_service import ROOT, STATE, counts
+from openpilot.selfdrive.carrot.ha.replay_service import DAYS, ROOT, STATE, counts
 
 POLL_S = 30
 COUNT_EVERY = 20  # polls; listing the device is not free
@@ -61,6 +62,8 @@ def ready(state):
     if not SEGMENT.fullmatch(result.name) or video is None or (result / 'sent').exists() or not all((result / name).is_file() for name in FILES):
       continue
     recorded = video.stat().st_mtime
+    if recorded < time.time() - DAYS * 86400:
+      continue
     route, number = result.name.rsplit('--', 1)
     newest[route] = max(newest.get(route, 0), recorded)
     found.append((route, int(number), recorded, result, video))
