@@ -14,6 +14,11 @@ def main():
     from terminal import run_in_thread as terminal_main
 
   threading.Thread(target=terminal_main, daemon=True, name="CarrotHATerminal").start()
+  try:  # optional and off by default; must never stop telemetry or the terminal
+    from openpilot.selfdrive.carrot.ha.replay_service import run_in_thread as replay_main
+    replay_main()
+  except Exception as error:
+    print("[Carrot HA replay] not started: " + type(error).__name__, flush=True)
   collector_main()
 
 
