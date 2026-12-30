@@ -107,6 +107,14 @@ class ReplayExtractTest(unittest.TestCase):
     self.assertEqual(sign(1), {'rawLimitKph': 50, 'distM': 200, 'isSection': False})
     self.assertIsNone(sign(22))
 
+  def test_vehicles_in_the_next_lanes_are_kept_per_track(self):
+    item = lambda track, distance, left, status=True: N(radarTrackId=track, dRel=distance, yRel=left, vRel=-2.004, vLead=8., status=status)
+    radar = N(leadOne=item(7, 20., 0.), leadTwo=item(-1, 0., 0., False), leadsLeft=[item(8, 12.34, 3.1)], leadsRight=[item(9, 30., -3.2), item(-1, 0., 0., False)])
+    hud, _, _ = replay.extract([('radarState', ZERO, radar), *log()])
+    self.assertEqual(hud[0][17]['side'], [[-1, 8, 12.34, 3.1, -2.], [1, 9, 30., -3.2, -2.]])
+    self.assertEqual(hud[0][10:12], [20., -2.])
+    self.assertEqual(replay.extract(log())[0][0][17]['side'], [])
+
   def test_files_are_complete_and_repeatable(self):
     with tempfile.TemporaryDirectory() as temp:
       path = Path(temp) / 'hud.json.gz'

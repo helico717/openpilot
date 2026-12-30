@@ -209,6 +209,14 @@ def lead(value):
   return [number(value.dRel), number(value.vRel), number(value.yRel)] if value.status else None
 
 
+def side_leads(radar):
+  """Vehicles ahead in the next lanes: [-1 left or 1 right, track id, distance, left, relative speed]."""
+  if radar is None:
+    return []
+  return [[side, item.radarTrackId, number(item.dRel), number(item.yRel), number(item.vRel)]
+          for side, items in ((-1, radar.leadsLeft), (1, radar.leadsRight)) for item in items if item.status]
+
+
 def camera_sign(state):
   man = state.get('carrotMan')
   if man is None or man.xSpdLimit <= 0 or man.xSpdDist <= 0 or man.xSpdType == BUMP:
@@ -238,7 +246,7 @@ def hud_row(at, model, state):
     'leftBlindspot': car.leftBlindspot, 'rightBlindspot': car.rightBlindspot, 'standstill': car.standstill,
     'enabled': drive.enabled, 'state': str(drive.state), 'alertSize': drive.alertSize.raw, 'alertStatus': drive.alertStatus.raw,
     'alertText1': drive.alertText1, 'alertText2': drive.alertText2, 'alertType': drive.alertType,
-    'leadTwo': second, 'cam': camera_sign(state),
+    'leadTwo': second, 'side': side_leads(radar), 'cam': camera_sign(state),
   }
   if lateral and not drive.enabled:
     meta['mads'] = {'available': True, 'enabled': True, 'active': True, 'state': 'enabled'}
