@@ -1,11 +1,28 @@
-"""Explicit, boot-scoped onroad terminal opt-in. No vehicle CAN access."""
+"""When the terminal may be used while the car is on: standing in P, or after an explicit, boot-scoped opt-in. No vehicle CAN access."""
 from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import time
 
 STATE = Path("/data/carrot_ha/terminal-onroad.json")
 BOOT = Path("/proc/sys/kernel/random/boot_id")
+PARKED_SECONDS = 4  # the collector reports every second
+_parked_at = None
+
+
+def note_motion(motion, now=None):
+  """Called by the collector with its fresh, valid carState values, or None without them."""
+  global _parked_at
+  speed = motion.get("speed_mps") if motion else None
+  standing = type(speed) in (int, float) and 0 <= abs(speed) <= 0.1  # NaN is not
+  _parked_at = (time.monotonic() if now is None else now) if standing and motion.get("gear") == "park" else None
+
+
+def parked(now=None):
+  """Unknown, old or missing values mean not parked."""
+  at = _parked_at
+  return at is not None and 0 <= (time.monotonic() if now is None else now) - at < PARKED_SECONDS
 
 
 def enabled(path=STATE, boot_path=BOOT):

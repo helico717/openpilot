@@ -155,9 +155,9 @@ class ModernTerminal:
 
 class TerminalAgent:
   def __init__(self, status=None):
-    from openpilot.selfdrive.carrot.ha.terminal_onroad import enabled
+    from openpilot.selfdrive.carrot.ha.terminal_onroad import enabled, parked
     self.offroad_status = is_offroad if status is None else status
-    self.onroad_override = enabled if status is None else lambda: False
+    self.onroad_override = (lambda: parked() or enabled()) if status is None else lambda: False
     self.status = lambda: self.offroad_status() or self.onroad_override()
     self.local_ws = None
     self.local_client = None
@@ -299,7 +299,10 @@ class TerminalAgent:
         "onroad_override": onroad_override,
         "local_ready": ready,
       })
-      await asyncio.sleep(3)
+      for _ in range(3):  # leaving P or driving off must not wait for the next report
+        await asyncio.sleep(1)
+        if self.status() != allowed:
+          break
 
   async def connection(self, remote) -> None:
     import aiohttp

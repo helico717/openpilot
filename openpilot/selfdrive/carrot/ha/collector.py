@@ -205,6 +205,7 @@ def main():
     except Exception as err:
         print('Param sync start error:', err, flush=True)
 
+    from openpilot.selfdrive.carrot.ha.terminal_onroad import note_motion  # the terminal runs in this process
     sm = messaging.SubMaster(['carState', 'carControl', 'gpsLocationExternal', 'gpsLocation', 'peripheralState', 'selfdriveState', 'deviceState'])
     params = Params()
     consumed = -1
@@ -265,6 +266,7 @@ def main():
             car = sm['carState']
             if car.canValid:
                 motion = {'gear': str(car.gearShifter), 'speed_mps': float(car.vEgo)}
+        note_motion(motion)
 
         diagnostics = None
         if mono - last_health >= 10 and sm.seen.get('deviceState') and sm.valid.get('deviceState') and mono - sm.recv_time['deviceState'] < 10:

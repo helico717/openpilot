@@ -1,4 +1,11 @@
-﻿## 2026-12-30 — Connect the HA terminal to Modern Carrot Web
+﻿## 2026-12-30 — Allow the HA terminal while the car is on and standing in P
+
+- Requested by the user: the terminal was refused in P because the car being on puts the device in onroad mode.
+- The collector, which runs in the same process, passes its fresh and valid gear and speed to `ha/terminal_onroad.py`. The terminal is allowed in P at no more than 0.1 m/s; missing, invalid or older than 4 s values refuse it. No new vehicle message subscriber. The manual opt-in is unchanged.
+- The condition is now checked every second instead of every three, so a session ends about a second after leaving P. Input is refused as soon as the new gear is known. A shell command that is already running is not stopped.
+- HA needs no update: the existing `onroad_override` field carries it. Verified with the real HA relay code against a stand-in web server. Not verified on a device.
+
+## 2026-12-30 — Connect the HA terminal to Modern Carrot Web
 
 - Cause: `ha/terminal.py` still used `127.0.0.1:7000` and `/ws/terminal_pty`. Modern Carrot Web listens on the Wi-Fi/LAN address only and offers `/api/v1/terminal/stream` with binary frames, so the device always reported `local_ready: false` and the HA card could not connect.
 - Use the address found by `param_sync._detect_modern_web_base`, follow it when it changes, and translate the new stream to the messages HA already uses. Fall back to the Python web's loopback endpoint. Output that predates the HA session is still withheld.
