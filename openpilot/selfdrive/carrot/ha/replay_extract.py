@@ -311,8 +311,12 @@ def read_events(path):
 
 
 def write(path, value):
+  data = gzip.compress(json.dumps(value, separators=(',', ':'), allow_nan=False, ensure_ascii=False).encode(), 6, mtime=0)
   temporary = path.with_name(path.name + '.tmp')
-  temporary.write_bytes(gzip.compress(json.dumps(value, separators=(',', ':'), allow_nan=False, ensure_ascii=False).encode(), 6, mtime=0))
+  with temporary.open('wb') as stream:
+    stream.write(data)
+    stream.flush()
+    os.fsync(stream.fileno())  # a sudden power cut must not leave a complete-looking empty file
   temporary.replace(path)
   return path.stat().st_size
 

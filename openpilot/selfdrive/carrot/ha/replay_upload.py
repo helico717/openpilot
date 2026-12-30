@@ -20,7 +20,9 @@ from openpilot.selfdrive.carrot.ha.replay_service import DAYS, ROOT, STATE, coun
 POLL_S = 30
 COUNT_EVERY = 20  # polls; listing the device is not free
 FILES = ('hud.json.gz', 'pt.json.gz', 'info.json.gz')
-PAYLOAD = (*FILES, 'qcamera.ts', 'qcamera.mp4', 'timeouts')
+PAYLOAD = (*FILES, 'qcamera.ts', 'qcamera.mp4', 'timeouts', 'rejected')
+REJECTIONS = 3
+POSTPONE_S = 6 * 3600
 
 
 def apply_policy(state, policy):
@@ -61,6 +63,8 @@ def ready(state):
     video = next((result / name for name in ('qcamera.ts', 'qcamera.mp4') if (result / name).is_file()), None)
     if not SEGMENT.fullmatch(result.name) or video is None or (result / 'sent').exists() or not all((result / name).is_file() for name in FILES):
       continue
+    if postponed(result):
+      continue
     recorded = video.stat().st_mtime
     if recorded < time.time() - DAYS * 86400:
       continue
@@ -68,6 +72,30 @@ def ready(state):
     newest[route] = max(newest.get(route, 0), recorded)
     found.append((route, int(number), recorded, result, video))
   return [(recorded, result, video) for route, _, recorded, result, video in sorted(found, key=lambda item: (-newest[item[0]], item[0], item[1]))]
+
+
+class Rejected(Exception):
+  """This one segment is the problem, not the connection or HA as a whole."""
+
+
+def postponed(result):
+  try:
+    mark = (result / 'rejected').stat()
+  except OSError:
+    return False
+  return mark.st_size >= REJECTIONS and 0 <= time.time() - mark.st_mtime < POSTPONE_S
+
+
+def reject(result, root, state):
+  """Keep a damaged segment from holding up the others: send it again, then convert it again
+  while its recording exists, then try only every POSTPONE_S. Nothing is given up for good,
+  so a fault in HA cannot discard results; they expire after DAYS like all others."""
+  with (result / 'rejected').open('a') as stream:
+    stream.write('.')
+  if (result / 'rejected').stat().st_size == REJECTIONS - 1 and (root / result.name).is_dir():
+    for name in ('info.json.gz', 'hud.json.gz', 'pt.json.gz', 'qcamera.ts', 'qcamera.mp4'):
+      (result / name).unlink(missing_ok=True)
+    (state / 'backfill').touch()  # may have finished already
 
 
 def mark_sent(result):
@@ -85,7 +113,10 @@ async def answer(response):
 
 
 async def send(client, base, recorded, result, video, working):
-  mp4 = await prepare_video(video, working)
+  try:
+    mp4 = await prepare_video(video, working)
+  except OSError as error:
+    raise Rejected('video') from error
   files = {}
   for name, source in [*((name, result / name) for name in FILES), ('qcamera.mp4', mp4)]:
     digest, position = hashlib.sha256(), 0
@@ -142,9 +173,16 @@ async def run(resolved, root=ROOT, state=STATE):
             if result.name not in missing:
               mark_sent(result)
             elif budget and not (limited and recorded < since):
-              await send(client, base, recorded, result, video, working)
-              mark_sent(result)
               budget -= 1
+              try:
+                await send(client, base, recorded, result, video, working)
+              except (Rejected, aiohttp.ClientResponseError) as error:
+                if getattr(error, 'status', 409) not in (409, 413):
+                  raise
+                print('[Carrot HA replay] segment rejected: ' + result.name, flush=True)
+                reject(result, root, state)
+                continue
+              mark_sent(result)
           (working / 'qcamera.mp4').unlink(missing_ok=True)
           delay = 1 if not budget else POLL_S
       except (aiohttp.ClientError, OSError, ValueError, KeyError, TimeoutError) as error:

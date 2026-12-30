@@ -61,6 +61,33 @@ class ReplayUploadTest(unittest.TestCase):
     service.prune(self.state / 'realdata', self.state)  # recording gone
     self.assertFalse(result.exists())
 
+  def test_rejected_segment_is_resent_converted_again_and_then_postponed(self):
+    root = self.state / 'realdata'
+    result = self.result('new--1', 100)
+    (root / 'new--1').mkdir(parents=True)
+    self.result('new--2', 40)
+    names = lambda: [result.name for _, result, _ in upload.ready(self.state)]
+    upload.reject(result, root, self.state)
+    self.assertEqual(names(), ['new--1', 'new--2'])
+    upload.reject(result, root, self.state)
+    self.assertEqual([p.name for p in result.iterdir()], ['rejected'])
+    self.assertFalse(service.finished(self.state, 'new--1'))
+    self.assertTrue((self.state / 'backfill').exists())
+    for file in (*upload.FILES, 'qcamera.ts'):
+      (result / file).write_bytes(b'x')
+    self.assertEqual(names(), ['new--1', 'new--2'])
+    upload.reject(result, root, self.state)
+    self.assertEqual(names(), ['new--2'])
+    self.assertTrue((result / 'info.json.gz').exists())
+    os.utime(result / 'rejected', (time.time() - upload.POSTPONE_S - 1,) * 2)
+    self.assertIn('new--1', names())
+
+  def test_result_without_recording_is_never_discarded_by_a_rejection(self):
+    result = self.result('new--1', 100)
+    for _ in range(5):
+      upload.reject(result, self.state / 'realdata', self.state)
+    self.assertTrue((result / 'info.json.gz').exists() and (result / 'qcamera.mp4').exists())
+
   def test_missing_network_state_is_not_limited(self):
     self.state.mkdir()
     self.assertFalse(upload.limited_network(self.state))
