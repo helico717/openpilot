@@ -59,9 +59,9 @@ class ReplayServiceTest(unittest.TestCase):
   def test_deferred_is_retried_and_failed_is_not(self):
     segment = self.segment(1, 100)
     self.enable(500)
-    self.assertEqual(service.step(self.root, self.state, self.command(75, '{"deferred": "80 C"}')), service.DEFER_S)
+    self.assertEqual(service.step(self.root, self.state, self.command(75, '{"deferred": "80 C"}'), is_parked=lambda: True), service.DEFER_S)
     self.assertEqual(service.pending(self.root, self.state), segment)
-    self.assertEqual(service.step(self.root, self.state, self.command(1, 'broken')), 1)
+    self.assertEqual(service.step(self.root, self.state, self.command(1, 'broken'), is_parked=lambda: True), 1)
     self.assertIsNone(service.pending(self.root, self.state))
     self.assertEqual([row.get('deferred', row.get('exit')) for row in self.log()], ['80 C', 1])
 
@@ -73,7 +73,7 @@ class ReplayServiceTest(unittest.TestCase):
     start = time.monotonic()
     for _ in range(service.TIMEOUTS):
       self.assertEqual(service.pending(self.root, self.state), segment)
-      service.step(self.root, self.state, [sys.executable, '-c', 'import time; time.sleep(30)'])
+      service.step(self.root, self.state, [sys.executable, '-c', 'import time; time.sleep(30)'], is_parked=lambda: True)
     self.assertLess(time.monotonic() - start, 10)
     self.assertIsNone(service.pending(self.root, self.state))
 
@@ -138,8 +138,10 @@ class ReplayServiceTest(unittest.TestCase):
     self.assertTrue((self.state / 'backfill').exists())
     self.enable(500)
     self.segment(1, 100)
+    self.assertEqual(self.backfill(service.Backlog(), is_parked=lambda: False), service.IDLE_S)  # never tried here yet
+    self.result(7)
     self.assertEqual(self.backfill(service.Backlog(), is_parked=lambda: False), 1)
-    self.assertEqual(self.names(), ['1'])
+    self.assertEqual(self.names(), ['1', '7'])
 
   def test_backfill_retries_deferred_and_passes_over_deleted_and_bad_ones(self):
     segments = [self.segment(index, 1000 * (index + 1)) for index in range(3)]

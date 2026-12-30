@@ -1,0 +1,109 @@
+import asyncio
+import json
+import os
+from pathlib import Path
+import tempfile
+import time
+import unittest
+
+from openpilot.selfdrive.carrot.ha import replay_service as service, replay_upload as upload
+
+
+class ReplayUploadTest(unittest.TestCase):
+  def setUp(self):
+    temp = tempfile.TemporaryDirectory()
+    self.addCleanup(temp.cleanup)
+    self.state = Path(temp.name) / 'replay'
+
+  def result(self, name, age, files=(*upload.FILES, 'qcamera.mp4')):
+    directory = self.state / 'out' / name
+    directory.mkdir(parents=True)
+    for file in files:
+      (directory / file).write_bytes(b'x')
+      os.utime(directory / file, (time.time() - age,) * 2)
+    return directory
+
+  def switches(self):
+    return sorted(p.name for p in self.state.iterdir()) if self.state.exists() else []
+
+  def test_ha_switch_starts_both_once_and_stops_only_what_it_started(self):
+    self.assertFalse(upload.apply_policy(self.state, {'enabled': False, 'generation': 'disabled'}))
+    self.assertEqual(self.switches(), [])
+    on = {'enabled': True, 'generation': 'a'}
+    self.assertTrue(upload.apply_policy(self.state, on))
+    self.assertEqual(self.switches(), ['backfill', 'enabled', 'policy.json'])
+    (self.state / 'backfill').unlink()  # finished
+    self.assertTrue(upload.apply_policy(self.state, on))
+    self.assertEqual(self.switches(), ['enabled', 'policy.json'])
+    self.assertFalse(upload.apply_policy(self.state, {'enabled': False, 'generation': 'b'}))
+    self.assertEqual(self.switches(), [])
+    (self.state / 'enabled').touch()  # by hand
+    self.assertFalse(upload.apply_policy(self.state, {'enabled': False, 'generation': 'b'}))
+    self.assertEqual(self.switches(), ['enabled'])
+    for bad in ({}, {'enabled': 'true', 'generation': 'x'}, {'enabled': True}):
+      self.assertFalse(upload.apply_policy(self.state, bad))
+
+  def test_newest_drive_first_in_order_and_only_complete_unsent_results(self):
+    self.result('old--1', 900)
+    self.result('new--10', 100)
+    self.result('new--9', 160)
+    self.result('new--11', 40, files=('hud.json.gz', 'qcamera.mp4'))
+    upload.mark_sent(self.result('new--8', 220))
+    self.assertEqual([result.name for _, result, _ in upload.ready(self.state)], ['new--9', 'new--10', 'old--1'])
+
+  def test_sent_segment_frees_its_space_and_is_not_converted_again(self):
+    result = self.result('new--1', 100)
+    upload.mark_sent(result)
+    self.assertEqual([p.name for p in result.iterdir()], ['sent'])
+    self.assertTrue(service.finished(self.state, 'new--1'))
+    self.assertTrue(service.proven(self.state))
+    service.prune(self.state / 'realdata', self.state)  # recording gone
+    self.assertFalse(result.exists())
+
+  def test_missing_network_state_is_not_limited(self):
+    self.state.mkdir()
+    self.assertFalse(upload.limited_network(self.state))
+    (self.state / 'NetworkMetered').write_bytes(b'1')
+    self.assertTrue(upload.limited_network(self.state))
+
+  def test_send_checks_every_acknowledgement(self):
+    result = self.result('new--1', 100)
+
+    class Answer:
+      def __init__(self, value):
+        self.value = value
+
+      async def __aenter__(self):
+        return self
+
+      async def __aexit__(self, *args):
+        pass
+
+      def raise_for_status(self):
+        pass
+
+      async def json(self):
+        return self.value
+
+    class Client:
+      def __init__(self, offset):
+        self.offset, self.committed = offset, None
+
+      def put(self, *args, **kwargs):
+        return Answer({'offset': self.offset})
+
+      def post(self, url, json, **kwargs):
+        self.committed = json
+        return Answer({'complete': True})
+    client = Client(1)
+    asyncio.run(upload.send(client, '', 5., result, result / 'qcamera.mp4', self.state))
+    self.assertEqual(sorted(client.committed['files']), sorted([*upload.FILES, 'qcamera.mp4']))
+    self.assertEqual(json.loads(json.dumps(client.committed))['segment'], 'new--1')
+    client = Client(2)
+    with self.assertRaises(ValueError):
+      asyncio.run(upload.send(client, '', 5., result, result / 'qcamera.mp4', self.state))
+    self.assertIsNone(client.committed)
+
+
+if __name__ == '__main__':
+  unittest.main()

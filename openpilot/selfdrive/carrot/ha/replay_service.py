@@ -1,6 +1,6 @@
 """Convert recorded segments for the replay, one at a time. Off by default.
 
-Nothing is uploaded yet. Two independent switches, both files in STATE:
+Two independent switches, both files in STATE, which replay_upload sets from the HA switch:
   enabled   convert each segment finished after it was turned on, also while driving
   backfill  convert everything already on the device, only while parked, then turn itself off
 Every conversion is a separate, self-limiting process (see replay_extract.Guard), so a
@@ -52,7 +52,12 @@ def pending(root, state):
 
 def finished(state, name):
   result = state / 'out' / name
-  return (result / 'info.json.gz').is_file() or (result / 'failed').exists()
+  return any((result / mark).exists() for mark in ('info.json.gz', 'sent', 'failed'))
+
+
+def proven(state):
+  """Something was converted here before. The first one on a device runs while parked."""
+  return any(any(result.glob('info.json.gz')) or (result / 'sent').exists() for result in (state / 'out').glob('*--*'))
 
 
 def parked(params=Path('/data/params/d')):
@@ -165,6 +170,8 @@ def step(root=ROOT, state=STATE, command=None, backlog=None, is_parked=parked):
   backlog.prune(root, state)
   # The backlog lists every unconverted segment, so it also covers the ones since enabling.
   whole = backfill and is_parked()
+  if not whole and not proven(state) and not is_parked():
+    return IDLE_S
   segment = backlog.next(root, state) if whole else pending(root, state)
   if segment is None:
     if whole:
@@ -194,18 +201,32 @@ def run_in_thread():
   threading.Thread(target=run, daemon=True, name='CarrotHAReplay').start()
 
 
+def days(root, state):
+  result = {}
+  for directory, recorded, _rlog, _video in completed(root):
+    day = result.setdefault(datetime.datetime.fromtimestamp(recorded, KST).strftime('%Y-%m-%d'), [0, 0, 0, 0])
+    output = state / 'out' / directory.name
+    sent = (output / 'sent').exists()
+    day[0] += 1
+    day[1] += sent or (output / 'info.json.gz').is_file()
+    day[2] += sent
+    day[3] += (output / 'failed').exists()
+  return result
+
+
+def counts(root=ROOT, state=STATE):
+  values = list(days(root, state).values())
+  return dict(zip(('recorded', 'converted', 'sent', 'failed'), (sum(day[i] for day in values) for i in range(4))))
+
+
 def status(root=ROOT, state=STATE):
   """What is on the device, per day. Reads only."""
-  days, results = {}, state / 'out'
-  for directory, recorded, _rlog, _video in completed(root):
-    day = days.setdefault(datetime.datetime.fromtimestamp(recorded, KST).strftime('%Y-%m-%d'), [0, 0, 0])
-    day[0] += 1
-    day[1] += (results / directory.name / 'info.json.gz').is_file()
-    day[2] += (results / directory.name / 'failed').exists()
-  rows = [f'{day}  원본 {total}분  변환 {done}  실패 {failed}  남음 {total - done - failed}' for day, (total, done, failed) in sorted(days.items())]
-  total, done, failed = (sum(day[i] for day in days.values()) for i in range(3))
+  line = lambda name, v: f'{name}  원본 {v[0]}분  변환 {v[1]}  HA 전송 {v[2]}  실패 {v[3]}  남음 {v[0] - v[1] - v[3]}'
+  table = days(root, state)
+  rows = [line(day, value) for day, value in sorted(table.items())]
+  results = state / 'out'
   only = sum(1 for p in results.iterdir() if (p / 'info.json.gz').is_file() and not (root / p.name).exists()) if results.is_dir() else 0
-  rows += [f'합계  원본 {total}분  변환 {done}  실패 {failed}  남음 {total - done - failed}', f'원본은 지워지고 결과만 남은 구간 {only}분',
+  rows += [line('합계', [sum(day[i] for day in table.values()) for i in range(4)]), f'원본은 지워지고 전송을 기다리는 구간 {only}분',
            f"새 주행 자동 변환 {'켜짐' if (state / 'enabled').exists() else '꺼짐'} · 과거 일괄 변환 {'켜짐' if (state / 'backfill').exists() else '꺼짐'}"]
   try:
     rows.append('최근 기록  ' + (state / 'log.jsonl').read_text().splitlines()[-1])
@@ -215,9 +236,10 @@ def status(root=ROOT, state=STATE):
 
 
 def main(arguments, root=ROOT, state=STATE):
-  switches = {'on': ('enabled', True), 'off': ('enabled', False), 'backfill': ('backfill', True), 'backfill-stop': ('backfill', False)}
+  switches = {'on': ('enabled', True), 'off': ('enabled', False), 'backfill': ('backfill', True), 'backfill-stop': ('backfill', False),
+              'any-network': ('any-network', True), 'any-network-off': ('any-network', False)}
   if len(arguments) != 1 or arguments[0] not in ('status', *switches):
-    raise SystemExit('usage: replay_service status | backfill | backfill-stop | on | off')
+    raise SystemExit('usage: replay_service status | backfill | backfill-stop | on | off | any-network | any-network-off')
   if arguments[0] in switches:
     name, active = switches[arguments[0]]
     state.mkdir(parents=True, exist_ok=True)
