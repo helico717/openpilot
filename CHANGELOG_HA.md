@@ -1,4 +1,10 @@
-﻿## 2026-12-30 — Resolve upstream sync conflict in card.py (card_submaster refactor)
+﻿## 2026-12-30 — Connect the HA terminal to Modern Carrot Web
+
+- Cause: `ha/terminal.py` still used `127.0.0.1:7000` and `/ws/terminal_pty`. Modern Carrot Web listens on the Wi-Fi/LAN address only and offers `/api/v1/terminal/stream` with binary frames, so the device always reported `local_ready: false` and the HA card could not connect.
+- Use the address found by `param_sync._detect_modern_web_base`, follow it when it changes, and translate the new stream to the messages HA already uses. Fall back to the Python web's loopback endpoint. Output that predates the HA session is still withheld.
+- Verified against a stand-in that enforces the Host/Origin/attach rules of `webapp/crates/server`, together with the real HA relay code. Not verified on a device.
+
+## 2026-12-30 — Resolve upstream sync conflict in card.py (card_submaster refactor)
 
 - Failed runs: `52601714093` (2026-12-29 19:57 UTC) and `52694581746` (2026-12-30 06:26 UTC) after upstream commit `98221269b` extracted `SubMaster` creation into `card_submaster()`.
 - Keep upstream `card_submaster()` and `PubMaster` (`carrotNativeSignal`) in `openpilot/selfdrive/car/card.py` and retain fork subscription `'id4ClusterLimits'` inside `card_submaster()`.

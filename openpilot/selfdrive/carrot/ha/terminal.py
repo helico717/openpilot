@@ -1,7 +1,12 @@
-"""Outbound HA relay for the PTY shared by Carrot Web and support_terminal."""
+"""Outbound HA relay for the PTY shared by Carrot Web and support_terminal.
+
+Modern Carrot Web listens on the Wi-Fi/LAN address only and has its own stream format;
+the Python web, which also takes over when the modern one cannot start, uses the loopback one.
+"""
 from __future__ import annotations
 
 import asyncio
+import base64
 from contextlib import suppress
 import json
 import time
@@ -13,6 +18,8 @@ PROTOCOL = 1
 MAX_REMOTE_BYTES = 131072
 LOCAL_STATUS_URL = "http://127.0.0.1:7000/api/terminal_pty/status"
 LOCAL_WS_URL = "ws://127.0.0.1:7000/ws/terminal_pty?cols=100&rows=30"
+MODERN_STATUS = "/api/v1/terminal/status"
+MODERN_STREAM = "/api/v1/terminal/stream"
 
 
 def validate_config(config: dict) -> str:
@@ -58,6 +65,94 @@ def is_offroad() -> bool:
     return False
 
 
+async def local_json(url: str) -> dict | None:
+  import aiohttp
+  try:
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=2)) as client:
+      async with client.get(url, allow_redirects=False) as response:
+        data = await response.json() if response.status == 200 else None
+        return data if isinstance(data, dict) else None
+  except (aiohttp.ClientError, OSError, ValueError, TimeoutError):
+    return None
+
+
+async def modern_status(base: str | None) -> dict | None:
+  data = await local_json(base + MODERN_STATUS) if base else None
+  return data if data is not None and type(data.get("alive")) is bool and type(data.get("history_bytes")) is int else None
+
+
+class LegacyTerminal:
+  """The JSON messages of the Python web are also those HA uses."""
+  @classmethod
+  async def open(cls, client):
+    return cls(await client.ws_connect(LOCAL_WS_URL, heartbeat=10, max_msg_size=1048576, compress=0))
+
+  def __init__(self, ws):
+    self.ws = ws
+    self.send_json = ws.send_json
+    self.close = ws.close
+
+  async def messages(self):
+    import aiohttp
+    async for message in self.ws:
+      if message.type == aiohttp.WSMsgType.TEXT:
+        if len(message.data.encode()) > 1048576:
+          raise ValueError("local terminal message is too large")
+        payload = message.json()
+        if not isinstance(payload, dict) or payload.get("type") not in (
+            "meta", "pty_output", "pty_resize", "pty_exit", "error"):
+          raise ValueError("invalid local terminal message")
+        yield payload
+      elif message.type == aiohttp.WSMsgType.ERROR:
+        raise ConnectionError("local terminal failed")
+
+
+class ModernTerminal:
+  """Terminal bytes travel in binary frames, text frames carry only session controls."""
+  CONTROLS = {"ctrl_c": b"\x03", "clear": b"clear\r", "refresh": b"\x0c"}
+
+  @classmethod
+  async def open(cls, client, base: str):
+    status = await modern_status(base)
+    if status is None:
+      raise ConnectionError("Carrot Web is gone")
+    ws = await client.ws_connect(base.replace("http", "ws", 1) + MODERN_STREAM, origin=base,
+                                 heartbeat=10, max_msg_size=1048576, compress=0)
+    await ws.send_json({"type": "attach", "cols": 100, "rows": 30})
+    return cls(ws, status["history_bytes"] if status["alive"] else 0)
+
+  def __init__(self, ws, history: int):
+    # The web first repeats the earlier output, without marking it as such.
+    self.ws, self.history = ws, history
+    self.close = ws.close
+
+  async def send_json(self, message: dict) -> None:
+    await self.ws.send_bytes(message["data"].encode() if message["type"] == "raw" else self.CONTROLS[message["action"]])
+
+  async def messages(self):
+    import aiohttp
+    async for message in self.ws:
+      if message.type == aiohttp.WSMsgType.BINARY:
+        old = min(self.history, len(message.data))
+        self.history -= old
+        for data, replay in ((message.data[:old], True), (message.data[old:], False)):
+          if data:
+            yield {"type": "pty_output", "session": "login-shell", "b64": base64.b64encode(data).decode(), "replay": replay}
+      elif message.type == aiohttp.WSMsgType.TEXT:
+        event = message.json()
+        kind = event.get("type") if isinstance(event, dict) else None
+        if kind == "ready":
+          yield {"type": "meta", "mode": "pty", "session": "login-shell", "cols": event.get("cols"), "rows": event.get("rows")}
+        elif kind == "resize":
+          yield {"type": "pty_resize", "session": "login-shell", "cols": event.get("cols"), "rows": event.get("rows")}
+        elif kind == "exit":
+          yield {"type": "pty_exit", "session": "login-shell", "exit_code": None}
+        elif kind != "path":
+          raise ValueError("invalid local terminal message")
+      elif message.type == aiohttp.WSMsgType.ERROR:
+        raise ConnectionError("local terminal failed")
+
+
 class TerminalAgent:
   def __init__(self, status=None):
     from openpilot.selfdrive.carrot.ha.terminal_onroad import enabled
@@ -68,24 +163,23 @@ class TerminalAgent:
     self.local_client = None
     self.local_task = None
     self.session_id = None
+    self.web = None  # address of the modern web, None for the Python one
     self.send_lock = asyncio.Lock()
     self.stop_lock = asyncio.Lock()
 
   async def local_ready(self) -> bool:
-    import aiohttp
     if not self.status():
       return False
-    try:
-      timeout = aiohttp.ClientTimeout(total=2)
-      async with aiohttp.ClientSession(timeout=timeout) as client:
-        async with client.get(LOCAL_STATUS_URL) as response:
-          if response.status != 200:
-            return False
-          data = await response.json()
-          # Opening /ws/terminal_pty starts the shared PTY when it is not alive yet.
-          return data.get("ok") is True
-    except (aiohttp.ClientError, OSError, ValueError, TimeoutError):
-      return False
+    if await modern_status(self.web) is not None:
+      return True
+    from openpilot.selfdrive.carrot.ha.param_sync import _detect_modern_web_base
+    self.web = await asyncio.to_thread(_detect_modern_web_base)  # the address changes with the Wi-Fi
+    if await modern_status(self.web) is not None:
+      return True
+    self.web = None
+    data = await local_json(LOCAL_STATUS_URL)
+    # Opening the stream starts the shared PTY when it is not alive yet.
+    return data is not None and data.get("ok") is True
 
   async def send(self, remote, payload: dict) -> None:
     async with self.send_lock, asyncio.timeout(5):
@@ -101,8 +195,8 @@ class TerminalAgent:
     import aiohttp
     client = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20))
     try:
-      # The endpoint is backed by the same PTY_SESSION used by support_terminal.
-      local_ws = await client.ws_connect(LOCAL_WS_URL, heartbeat=10, max_msg_size=1048576, compress=0)
+      # Both are backed by the same PTY as the terminal page of Carrot Web.
+      local_ws = await (ModernTerminal.open(client, self.web) if self.web else LegacyTerminal.open(client))
     except Exception:
       await client.close()
       await self.send(remote, {"type": "ended", "session_id": session_id, "reason": "local_unavailable"})
@@ -117,21 +211,11 @@ class TerminalAgent:
     import aiohttp
     reason = "local_ended"
     try:
-      async for message in local_ws:
-        if message.type == aiohttp.WSMsgType.TEXT:
-          if len(message.data.encode()) > 1048576:
-            raise ValueError("local terminal message is too large")
-          payload = message.json()
-          if not isinstance(payload, dict) or payload.get("type") not in (
-              "meta", "pty_output", "pty_resize", "pty_exit", "error"):
-            raise ValueError("invalid local terminal message")
-          # Never disclose terminal contents that predate this HA session.
-          if payload.get("type") == "pty_output" and payload.get("replay") is True:
-            continue
-          await self.send(remote, {"type": "terminal", "session_id": session_id, "message": payload})
-        elif message.type == aiohttp.WSMsgType.ERROR:
-          reason = "local_error"
-          break
+      async for payload in local_ws.messages():
+        # Never disclose terminal contents that predate this HA session.
+        if payload.get("type") == "pty_output" and payload.get("replay") is True:
+          continue
+        await self.send(remote, {"type": "terminal", "session_id": session_id, "message": payload})
     except (aiohttp.ClientError, ConnectionError, RuntimeError, ValueError, TimeoutError):
       reason = "local_error"
     finally:
