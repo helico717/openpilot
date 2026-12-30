@@ -1,4 +1,10 @@
-﻿## 2026-12-29 — Adapt Carrot HA param_sync.py to Modern Carrot Web v1 API
+﻿## 2026-12-30 — Resolve upstream sync conflict in card.py (card_submaster refactor)
+
+- Failed runs: `52601714093` (2026-12-29 19:57 UTC) and `52694581746` (2026-12-30 06:26 UTC) after upstream commit `98221269b` extracted `SubMaster` creation into `card_submaster()`.
+- Keep upstream `card_submaster()` and `PubMaster` (`carrotNativeSignal`) in `openpilot/selfdrive/car/card.py` and retain fork subscription `'id4ClusterLimits'` inside `card_submaster()`.
+- Preserve fork `.github/workflows/` tree unchanged from pre-merge HEAD.
+
+## 2026-12-29 — Adapt Carrot HA param_sync.py to Modern Carrot Web v1 API
 
 - Migrate `openpilot/selfdrive/carrot/ha/param_sync.py` from retired Legacy endpoints (`/api/settings/snapshot`, `/api/param_set`, `/api/params_bulk`) to Modern Carrot Web v1 (`/api/v1/settings/snapshot` and `PATCH /api/v1/settings/value` with `expected_version`, `Host`, and `Origin` headers).
 - Detect the bound Modern Carrot Web LAN/Wi-Fi IPv4 address matching `scripts/carrot_web_native.sh` (`wlan0` preferred, then `eth*`/`en*`) instead of assuming `127.0.0.1:7000`.

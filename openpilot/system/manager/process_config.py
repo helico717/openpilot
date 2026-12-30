@@ -220,6 +220,7 @@ procs = [
   PythonProcess("carrot_navi", "openpilot.selfdrive.carrot.carrot_navi", always_run, restart_if_crash=True),
 
   PythonProcess("carrot_server", "openpilot.selfdrive.carrot.carrot_server", always_run, enabled=not CARROT_WEB_EXTERNAL),
+  PythonProcess("carrot_assist", "openpilot.selfdrive.carrot.assistant_publisher", only_onroad, restart_if_crash=True),
   PythonProcess("carrot_bluetooth", "openpilot.selfdrive.carrot.bluetooth.daemon", always_run, enabled=TICI, restart_if_crash=True),
   PythonProcess("cweb_push", "openpilot.selfdrive.carrot.cweb_push", always_run, enabled=not PC),
   PythonProcess("carrot_camera", "openpilot.selfdrive.carrot.ha.camera.service", enable_carrot_camera, restart_if_crash=True),
