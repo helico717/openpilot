@@ -114,9 +114,13 @@ impl SideColumn {
 
     pub fn draw(&mut self, ui: &Ui<'_>, p: &mut Painter<'_>) {
         self.follow(ui.now, ui.time);
-        let (left, height) = (layout::c4::CONTENT_WIDTH, layout::c4::HEIGHT);
-        p.fill_rect(Rect::new(left, 0.0, layout::c4::RAIL_WIDTH, height), side_column::C4.background);
-        draw_corners(p);
+        // 주행 중에는 영상이 열 아래까지 이어지므로 바탕을 깔지 않는다.
+        let started = ui.now.drive.started;
+        if !started {
+            let (left, height) = (layout::c4::CONTENT_WIDTH, layout::c4::HEIGHT);
+            p.fill_rect(Rect::new(left, 0.0, layout::c4::RAIL_WIDTH, height), side_column::C4.background);
+        }
+        draw_corners(p, if started { layout::c4::WIDTH } else { layout::c4::CONTENT_WIDTH });
         // 이름은 도로 화면을 덮으므로 경고에는 자리를 내준다.
         vehicle_rows::draw(ui, ui.time < self.named_until && ui.now.drive.alert.is_none(), p);
         let assist = assist(&ui.now.navigation);
@@ -250,11 +254,11 @@ fn draw_ball(p: &mut Painter<'_>, center: Point, tone: Tone) {
 }
 
 /// 카메라 네 모서리를 둥글게 깎는다.
-fn draw_corners(p: &mut Painter<'_>) {
+fn draw_corners(p: &mut Painter<'_>, right: f32) {
     use core::f32::consts::{FRAC_PI_2, PI};
     let t = side_column::C4;
     let r = t.corner;
-    let (right, bottom) = (layout::c4::CONTENT_WIDTH, layout::c4::HEIGHT);
+    let bottom = layout::c4::HEIGHT;
     // 모서리마다 둥근 부분의 가운데로 가는 방향과 호가 시작하는 각도
     let corners = [
         (Point::default(), 1.0, 1.0, PI),

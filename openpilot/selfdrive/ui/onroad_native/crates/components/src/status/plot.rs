@@ -223,8 +223,8 @@ mod tests {
             scene.glyphs.iter().map(|glyph| glyph.x).fold(0.0, f32::max)
         };
         let graph = Some(PlotSample { mode: 1, ..PlotSample::default() });
-        // 짧은 "32m"는 중앙에 그대로 들어가고 오른쪽으로 치우친 앞차에서만 그래프를 피한다.
-        assert_eq!(right(0.0, None), right(0.0, graph));
+        // 짧은 "32m"는 왼쪽 앞차에 그대로 들어가고 오른쪽으로 치우친 앞차에서만 그래프를 피한다.
+        assert_eq!(right(1.0, None), right(1.0, graph));
         let alone = right(-1.0, None);
         let beside = right(-1.0, graph);
         assert!(alone > 0.0 && beside < alone, "{alone} {beside}");

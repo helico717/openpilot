@@ -15,6 +15,8 @@ use crate::{Change, Look, Ui, ease_out, tokens};
 const HEAD_START: f32 = 0.05;
 /// 미끄러져 오는 거리. 글자 크기 대비. 바로 위 속도 이유에 닿지 않는 만큼
 const TRAVEL: f32 = 0.3;
+/// C4 의 글자 굵기
+const C4_WEIGHT: u16 = 700;
 
 #[derive(Debug, Default)]
 pub struct SetSpeed {
@@ -47,7 +49,11 @@ impl SetSpeed {
         }
         let left = age.map_or(0.0, |age| 1.0 - ease_out((age + HEAD_START) / motion::ROLL));
         let y = s.y + self.up * s.size * TRAVEL * left;
-        let look = Look { snug: !ui.is_c3(), ..Look::value(s.size, s.color.mix(t.flash, lit)) };
+        let look = Look::value(s.size, s.color.mix(t.flash, lit));
+        let look = match ui.is_c3() {
+            true => look,
+            false => Look { weight: C4_WEIGHT, ..look.snug() },
+        };
         ui.number(p, &s.text, s.x, y, look);
     }
 }

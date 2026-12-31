@@ -6,9 +6,16 @@ use scene::Painter;
 use crate::layout::SpeedBlock;
 use crate::{Look, Ui, tokens};
 
+/// C4 는 숫자가 화면을 많이 차지해 조금 가늘게 적는다
+const C4_WEIGHT: u16 = 600;
+
 pub fn draw(ui: &Ui<'_>, block: &SpeedBlock, p: &mut Painter<'_>) {
     let s = &block.speed;
     let tracking = tokens::speed::get(ui.device).tracking;
-    let look = Look { snug: ui.is_c3(), ..Look::value(s.size, s.color).tracking(tracking) };
+    let look = Look::value(s.size, s.color).tracking(tracking);
+    let look = match ui.is_c3() {
+        true => look.snug(),
+        false => Look { weight: C4_WEIGHT, ..look },
+    };
     ui.number(p, &s.text, s.x, s.y, look);
 }

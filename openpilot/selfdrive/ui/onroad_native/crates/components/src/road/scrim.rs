@@ -23,7 +23,7 @@ fn stops(strength: f32, from_top: bool) -> [(f32, Rgba); STOPS] {
 }
 
 pub fn draw(ui: &Ui<'_>, p: &mut Painter<'_>) {
-    let (width, height) = (ui.width(), ui.height());
+    let (width, height) = (ui.whole_width(), ui.height());
     let night = |day| lerp(day, T.night, ui.ambient.dark);
     let top = height * T.top_reach;
     let bottom = height * T.bottom_reach;

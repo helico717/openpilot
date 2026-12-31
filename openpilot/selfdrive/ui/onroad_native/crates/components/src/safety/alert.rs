@@ -57,7 +57,7 @@ pub fn figure(alert: &Alert) -> CardFigure {
 /// 가장 높은 단계. 화면을 덮는 대신 네 변을 굵은 색으로 감싼다.
 fn draw_frame(ui: &Ui<'_>, color: Rgba, p: &mut Painter<'_>) {
     let t = alert::get(ui.device);
-    let (width, height) = (ui.width(), ui.height());
+    let (width, height) = (ui.whole_width(), ui.height());
     let fade = [(0.0, color.alpha(t.frame_near)), (0.4, color.alpha(t.frame_mid)), (1.0, color.alpha(0.0))];
     let back = [2, 1, 0].map(|i: usize| (1.0 - fade[i].0, fade[i].1));
     let (across, down) = (t.reach, t.reach * 0.7);

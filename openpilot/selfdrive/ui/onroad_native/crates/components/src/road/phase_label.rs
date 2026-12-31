@@ -105,7 +105,7 @@ fn draw_on_road(ui: &Ui<'_>, scene: &RoadScene<'_>, (text, color): Label, p: &mu
 
 /// C4 에서 문구의 가운데 자리.
 pub fn center_x(ui: &Ui<'_>, lead: Option<&LeadPlace>) -> f32 {
-    lead.map_or(ui.width() / 2.0, |lead| lead.x)
+    lead.map_or(ui.whole_width() / 2.0, |lead| lead.x)
 }
 
 /// C4: 정차 유지 문구만 띄운다.

@@ -49,7 +49,7 @@ impl Edge {
     fn x(self, ui: &Ui<'_>) -> f32 {
         match self {
             Self::Left => 0.0,
-            Self::Right => ui.width(),
+            Self::Right => ui.whole_width(),
         }
     }
 }
@@ -114,7 +114,7 @@ fn draw_blinker(ui: &Ui<'_>, edge: Edge, blink: Blink, p: &mut Painter<'_>) {
     let inside = (1.0 - ease_out(blink.progress)) * t.reach * 1.5;
     let x = match edge {
         Edge::Left => inside,
-        Edge::Right => ui.width() - inside,
+        Edge::Right => ui.whole_width() - inside,
     };
     let height = ui.height();
     let sweep = t.sweep_alpha * blink.strength;

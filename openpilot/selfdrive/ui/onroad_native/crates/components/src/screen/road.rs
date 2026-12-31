@@ -121,7 +121,7 @@ impl Parts {
     ) {
         if frame.layers.has(Layer::Camera) {
             let area = match ui.framing {
-                Framing::Device => Rect::new(0.0, 0.0, ui.width(), ui.height()),
+                Framing::Device => Rect::new(0.0, 0.0, ui.whole_width(), ui.height()),
                 Framing::Whole(_) | Framing::Fill => projection.content(),
             };
             road::camera::draw(ui, projection, area, frame.video.is_some(), &mut p.transformed(zoomed(ui)));
@@ -176,7 +176,8 @@ impl Parts {
             );
         }
         let mut p = p.transformed(zoomed(ui));
-        p.clip(Some(road_scene.view));
+        let beyond = ui.whole_width() - ui.width();
+        p.clip(Some(Rect { w: road_scene.view.w + beyond, ..road_scene.view }));
         let hole = road_scene.lead.filter(|_| !areas.is_empty());
         if let Some(lead) = hole {
             p.set_hole(lead.rect(), crate::tokens::lead_box::get(ui.device).radius, thin.hole_strength);

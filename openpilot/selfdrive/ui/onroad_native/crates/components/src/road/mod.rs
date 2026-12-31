@@ -233,7 +233,11 @@ pub fn projection(ui: &Ui<'_>, eye: Eye) -> RoadProjection {
         (scale * closer / f64::from(zoom(device)), from_screen(ui, area), 0.0)
     });
     let (zoom, content, margin) = placed.unwrap_or_else(|| {
-        let content = view(ui);
+        // C4 의 영상과 도로는 오른쪽 열 아래까지 이어진다. 글자는 `view` 안에 머문다.
+        let content = match device {
+            Device::C3 => view(ui),
+            Device::C4 => Rect { w: ui.whole_width(), ..view(ui) },
+        };
         (own_zoom * cover(ui, content), content, 5.0)
     });
     RoadProjection::new(View {
@@ -308,6 +312,21 @@ mod tests {
         // 작은 센서는 더 넓게 보여서 길이 작다.
         assert!((enlarged(&crate::ui::testing::ui(&now, Device::C3, 1.0, &fonts)) - 0.618).abs() < 0.001);
         assert_eq!(enlarged(&crate::ui::testing::ui(&now, Device::C4, 1.0, &fonts)), 1.0);
+    }
+
+    /// C4 는 영상과 길만 오른쪽 열 아래까지 넓어지고 길은 화면 한가운데에 온다.
+    #[test]
+    fn the_compact_road_runs_under_the_side_column() {
+        let (fonts, now) = (fonts(), UiSnapshot::default());
+        let ui = ui(&now, Device::C4, 1.0, &fonts);
+        assert_eq!((view(&ui).w, ui.whole_width()), (476.0, 536.0));
+        for eye in [Eye::Road, Eye::Wide] {
+            let p = projection(&ui, eye);
+            let (video, seen) = (p.video_rect(), p.content());
+            assert_eq!(seen, Rect::new(0.0, 0.0, 536.0, 240.0));
+            assert!(video.x <= 0.0 && video.right() >= 536.0, "{eye:?} {video:?}");
+            assert!((p.project(20.0, 0.0, 1.2).unwrap().x - 268.0).abs() < 0.5);
+        }
     }
 
     /// 센서가 작아도 기기 크기의 영상이 화면을 다 덮는다. 모자라면 가장자리 색이 화면 끝까지 번진다.

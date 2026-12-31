@@ -1,4 +1,13 @@
-﻿## 2026-12-31 — Reapply the ID.4 speed sign isolation after user approval
+﻿## 2026-12-31 — C4 modern road screen: full-width camera and thinner speed digits
+
+- Requested by the user after an interactive preview, and approved again from pictures drawn by the real renderer. The camera stopped at 476 px because the confidence ball column was painted black.
+- While driving, the camera, road, shading, edge lights and alert frame now use all 536 px and the road is centred at 268. The column is no longer painted; it stays black on standby. Current speed uses weight 600 and set speed 700 instead of 900.
+- Warning cards are centred on the wider screen. Large cards end before the confidence ball and folded ones before the driver icon, so long text shrinks a little. Other text keeps its 476 px layout.
+- Files: `openpilot/selfdrive/ui/onroad_native/crates/components/src` only. C3 pictures are byte-identical in 20 scenes. A trial merge with the newest upstream has no conflict, but later upstream edits to these files can conflict.
+- x86-64 Linux: rustfmt and clippy clean, 539 tests passed. Three failed, and all three also fail without this change: two need a GPU device and `a_file_at_rest_is_read_once` is intermittent. Two older checks were adjusted to the new centre and width, and two new ones added.
+- `prebuilt/aarch64` is not updated, so the device rebuilds the screen on its first boot (about 100 MB of Rust once). The ARM64 build and the picture on a C4 are not verified.
+
+## 2026-12-31 — Reapply the ID.4 speed sign isolation after user approval
 
 - `aaff54a49` had been pushed before the approach was agreed and was reverted in `2c15371d2`. The user then approved it: the rlog copy of the limits is not needed, because the replay camera sign reads `carrotMan`, not `id4ClusterLimits`. The code is the same as in `aaff54a49`; its entry follows.
 - The cluster frame was identical before and after isolation in 1,680 combinations of openpilot state, camera, road limit and event. Enforcement signs are still sent with cruise off. The stock lead vehicle type code is untouched. Both need openpilot longitudinal control enabled in the settings, as before. Not verified in the car.

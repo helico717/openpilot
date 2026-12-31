@@ -21,6 +21,8 @@ const LOWEST: f32 = 580.0;
 const CORNER: f32 = 366.0;
 /// 좁은 화면에서 글자 크기를 정할 때의 한계. 긴 말은 여기서 더 줄여 두 줄로 나눈다
 const LEAST_SIZE: f32 = 40.0;
+/// C4 의 카드가 끝나는 한계. 큰 카드는 신뢰도 공, 작은 카드는 운전자 표시 앞에서 멈춘다
+const C4_ENDS: [f32; 2] = [478.0, 415.0];
 
 /// 무엇을 알리는 카드인지. 바뀌면 제자리에서 모양을 바꾼다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -503,7 +505,8 @@ impl NoticeCards {
 /// 카드가 넓어지는 한계와 가운데. C3 에서는 사이드바가 열리거나 화면이 작으면 그만큼 좁아진다.
 fn place(ui: &Ui<'_>, width: f32, center_x: f32, is_small: bool) -> (f32, f32) {
     if !ui.is_c3() {
-        return (width, center_x);
+        let (center, end) = (ui.whole_width() / 2.0, C4_ENDS[usize::from(is_small)]);
+        return (width.min((end - center) * 2.0), center);
     }
     let side = if is_small && ui.is_low() { CORNER } else { layout::c3::PAD_X };
     let narrowed = ui.room.width - ui.width();
@@ -621,6 +624,19 @@ mod tests {
         }
     }
 
+    /// C4 의 카드는 넓은 화면의 한가운데에 놓이고 오른쪽 표시에 닿지 않는다.
+    #[test]
+    fn compact_cards_sit_in_the_middle_of_the_wide_screen() {
+        for size in [AlertSize::Small, AlertSize::Mid, AlertSize::Full] {
+            let mut bench = Bench::new(Device::C4);
+            let now = saying(alert(&"가나다라마바사 ".repeat(6), "", size, AlertStatus::Normal));
+            let ends = [bench.next(&now), bench.after(&now, 12.0)].map(|cards| cards.rects[0]);
+            for (rect, end) in ends.into_iter().zip(C4_ENDS) {
+                assert!((rect.center().x - 268.0).abs() < 0.01 && rect.right() <= end + 0.01, "{rect:?}");
+            }
+        }
+    }
+
     /// 어떤 언어의 어떤 경고도 끝까지 적히고 화면 안에 들어간다.
     #[test]
     fn no_word_of_an_alert_is_ever_cut() {
@@ -657,7 +673,8 @@ mod tests {
                         let wanted = format!("{first}{second}");
                         assert_eq!(joined.replace(' ', ""), wanted.replace(' ', ""), "{device:?} {code}");
                         let Rect { x, w, .. } = card.rect;
-                        assert!(x > 8.0 && x + w < ui.width() - 8.0, "{device:?} {code} {joined} {w}");
+                        let end = if ui.is_c3() { ui.width() - 8.0 } else { C4_ENDS[0] + 0.01 };
+                        assert!(x > 8.0 && x + w < end, "{device:?} {code} {joined} {w}");
                         let least = if ui.is_c3() { 32.0 } else { 12.0 };
                         for line in &card.lines {
                             let width = ui.text_width(&line.text, line.size, line.weight);
