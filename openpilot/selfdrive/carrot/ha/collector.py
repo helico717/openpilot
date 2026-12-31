@@ -32,6 +32,20 @@ STATE = DATA_DIR / 'state'
 LOCK_FILE = DATA_DIR / 'collector.lock'
 
 
+def upload_request(destination, path, body):
+    from openpilot.selfdrive.carrot.ha.direct_connection import addressed
+    return urllib.request.Request(
+        destination['url'].rstrip('/') + path,
+        data=addressed(body, destination['device']).encode(),
+        headers={
+            'Authorization': 'Bearer ' + destination['token'],
+            'User-Agent': 'CarrotHA/0.3.0',
+            'Content-Type': 'application/json',
+            'Accept': 'application/json'
+        }
+    )
+
+
 def load_config() -> dict | None:
     # Explicit direct mode is authoritative: never silently fall back to cloud
     # when its configuration is invalid or the receiver is unavailable.
@@ -145,16 +159,7 @@ def main():
             key, path, body = row
             try:
                 destination = delivery_config(config)
-                request = urllib.request.Request(
-                    destination['url'].rstrip('/') + path,
-                    data=body.encode(),
-                    headers={
-                        'Authorization': 'Bearer ' + destination['token'],
-                        'User-Agent': 'CarrotHA/0.3.0',
-                        'Content-Type': 'application/json',
-                        'Accept': 'application/json'
-                    }
-                )
+                request = upload_request(destination, path, body)
                 with opener.open(request, timeout=30) as response:
                     ack = json.load(response)
                 if ack.get('ok') is not True or (path == '/api/trips' and ack.get('id') != json.loads(body)['id']):

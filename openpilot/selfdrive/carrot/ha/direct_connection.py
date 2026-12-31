@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sqlite3
 from pathlib import Path
 import sys
 from urllib.parse import urlsplit
@@ -76,31 +77,66 @@ def validate(config):
     return {**config, 'url': config['url'].rstrip('/')}
 
 
+def write_private(path, value):
+    temporary = path.with_suffix('.tmp')
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, 'w', encoding='utf-8') as handle:
+        json.dump(value, handle, allow_nan=False)
+        handle.flush()
+        os.fsync(handle.fileno())
+    temporary.replace(path)
+
+
 def configure(config, path=PATH):
     config = validate(config)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix('.tmp')
-    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(descriptor, 'w', encoding='utf-8') as handle:
-        json.dump(config, handle, allow_nan=False)
-        handle.flush()
-        os.fsync(handle.fileno())
-    temporary.replace(path)
+    write_private(path, config)
     path.with_suffix('.disabled').unlink(missing_ok=True)
 
 
-def adopt_device(device, path=PATH):
-    """Keep the name the receiver now uses. Records already queued keep theirs; the receiver accepts both."""
+def receipt_id(ha_url, config):
+    """Name of the local transfer receipts. It stays when the device is renamed, without keeping the old name."""
+    return config.get('receipt_id') or hashlib.sha256((ha_url + config['device']).encode()).hexdigest()[:16]
+
+
+def adopt_device(device, ha_url, path=PATH, others=('/data/id4-collector', '/data/carrot-camera')):
+    """Use the name HA and the receiver now use, everywhere on this device. Queued records are renamed when sent."""
     path = Path(path)
     if not path.is_file():
         return False
     config = validate(json.loads(path.read_text(encoding='utf-8')))
-    if device == config['device']:
+    old = config['device']
+    if device == old:
         return False
-    # Local transfer receipts stay under the first name, so nothing is sent or skipped again.
-    configure({**config, 'device': device, 'state_device': config.get('state_device', config['device'])}, path)
+    validate({**config, 'device': device})
+    folders = (path.parent, path.parent / 'camera', *map(Path, others))
+    for file in (folder / name for folder in folders for name in ('connection.json', 'camera.json')):
+        try:
+            value = json.loads(file.read_text(encoding='utf-8'))
+            changed = {key: device if key in ('device', 'device_id') and item == old else item for key, item in value.items()}
+            if changed != value:
+                write_private(file, changed)
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, AttributeError) as error:
+            print('Device name not saved in', file.name, type(error).__name__, flush=True)
+    for store in path.parent.glob('param*sync*.sqlite3'):
+        try:
+            with sqlite3.connect(store, timeout=5) as db:
+                db.execute('UPDATE processed_queue SET device_id=? WHERE device_id=?', (device, old))
+            db.close()
+        except sqlite3.Error as error:
+            print('Device name not saved in', store.name, type(error).__name__, flush=True)
+    # Last, so an interruption above is repeated on the next connection.
+    configure({**config, 'device': device, 'receipt_id': receipt_id(ha_url, config)}, path)
     return True
+
+
+def addressed(body, device):
+    """Records queued before a rename leave under the current name, so the receiver need not know the old one."""
+    value = json.loads(body)
+    return body if value.get('deviceId') in (None, device) else json.dumps({**value, 'deviceId': device}, allow_nan=False)
 
 
 def queue_store_path(state, namespace):

@@ -343,9 +343,10 @@ async def discover(client, config):
   expiry = value.get('expires_at')
   if not isinstance(expiry, (int, float)) or not time.time() * 1000 < expiry <= time.time() * 1000 + 240000:
     return None
+  from openpilot.selfdrive.carrot.ha.direct_connection import receipt_id
   # HA and this device may use different names while the vehicle is being renamed.
   result = {**value, 'device': value.get('device') or config['device'],
-            'state_device': config.get('state_device', config['device']), 'receiver_device': payload.get('receiver_device')}
+            'receipt_id': receipt_id(value['ha_url'], config), 'receiver_device': payload.get('receiver_device')}
   validate_config(result)
   return result
 
@@ -385,7 +386,7 @@ async def run() -> None:
         # Only when the receiver and HA both use it; until then the old name still works everywhere.
         if config.get('transport') == 'direct' and resolved['receiver_device'] == resolved['device'] != config['device']:
           from openpilot.selfdrive.carrot.ha.direct_connection import adopt_device
-          if adopt_device(resolved['receiver_device']):
+          if adopt_device(resolved['receiver_device'], resolved['ha_url']):
             print("[Carrot HA terminal] saved the new device name; used from the next start", flush=True)
         async with client.ws_connect(
           url,

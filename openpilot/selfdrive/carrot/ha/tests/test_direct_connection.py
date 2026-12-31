@@ -1,4 +1,5 @@
 import ast
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -39,22 +40,49 @@ class DirectConnectionTests(unittest.TestCase):
                     direct.configure({**self.config(), field: value}, path)
                 self.assertEqual(json.loads(path.read_text()), self.config())
 
-    def test_new_name_is_saved_once_and_other_settings_stay(self):
+    def test_new_name_replaces_the_old_one_everywhere(self):
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / 'direct-connection.json'
-            self.assertFalse(direct.adopt_device('new', path))
-            self.assertFalse(path.exists())
+            root = Path(directory)
+            path, legacy, camera = root / 'direct-connection.json', root / 'legacy/connection.json', root / 'camera/camera.json'
+
+            def adopt(name):
+                return direct.adopt_device(name, 'https://ha.example', path, (legacy.parent,))
+            self.assertFalse(adopt('new'))
+            for file in (legacy, camera):
+                file.parent.mkdir()
+            legacy.write_text(json.dumps({'device': 'car', 'token': 'p'}))
+            camera.write_text(json.dumps({'device_id': 'car', 'ha_url': 'https://ha.example/car'}))
+            store = param_sync.ProcessedQueueStore(root / 'param_sync.sqlite3')
+            store.record(1, 'car', 'Test', 1, 1, 'applied')
             direct.configure(self.config(), path)
-            self.assertFalse(direct.adopt_device('car', path))
-            self.assertTrue(direct.adopt_device('new', path))
-            saved = {**self.config(), 'device': 'new', 'state_device': 'car'}
-            self.assertEqual(json.loads(path.read_text()), saved)
-            self.assertFalse(direct.adopt_device('new', path))
+            self.assertFalse(adopt('car'))
             with self.assertRaises(ValueError):
-                direct.adopt_device('../bad', path)
-            self.assertEqual(json.loads(path.read_text()), saved)
-            self.assertTrue(direct.adopt_device('car', path))
-            self.assertEqual(json.loads(path.read_text())['state_device'], 'car')
+                adopt('../bad')
+            self.assertEqual(json.loads(legacy.read_text())['device'], 'car')
+            self.assertTrue(adopt('new'))
+            receipt = hashlib.sha256(b'https://ha.examplecar').hexdigest()[:16]
+            self.assertEqual(json.loads(path.read_text()), {**self.config(), 'device': 'new', 'receipt_id': receipt})
+            self.assertEqual(json.loads(legacy.read_text()), {'device': 'new', 'token': 'p'})
+            self.assertEqual(json.loads(camera.read_text()), {'device_id': 'new', 'ha_url': 'https://ha.example/car'})
+            with store.connect() as db:
+                self.assertEqual(db.execute('SELECT device_id FROM processed_queue').fetchall(), [('new',)])
+            self.assertFalse(adopt('new'))
+            self.assertTrue(adopt('car'))
+            self.assertEqual(json.loads(path.read_text())['receipt_id'], receipt)
+
+    def test_collector_sends_queued_records_under_the_current_name(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict('os.environ', {'CARROT_HA_DATA_DIR': directory}):
+            from openpilot.selfdrive.carrot.ha import collector
+            destination = {'url': 'https://ha.example/carrot-receiver/', 'device': 'new', 'token': 'u' * 32}
+            request = collector.upload_request(destination, '/api/trips', json.dumps({'deviceId': 'old', 'id': 'trip'}))
+        self.assertEqual(request.full_url, 'https://ha.example/carrot-receiver/api/trips')
+        self.assertEqual(json.loads(request.data), {'deviceId': 'new', 'id': 'trip'})
+        self.assertEqual(request.get_header('Authorization'), 'Bearer ' + 'u' * 32)
+
+    def test_queued_records_are_sent_under_the_current_name(self):
+        body = json.dumps({'deviceId': 'old', 'id': 'trip', 'note': 'old'})
+        self.assertIs(direct.addressed(body, 'old'), body)
+        self.assertEqual(json.loads(direct.addressed(body, 'new')), {'deviceId': 'new', 'id': 'trip', 'note': 'old'})
 
     def test_queue_identity_never_reuses_legacy_or_other_receiver_ids(self):
         with tempfile.TemporaryDirectory() as directory:

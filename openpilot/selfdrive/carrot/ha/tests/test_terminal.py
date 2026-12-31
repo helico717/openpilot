@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 import unittest
 from unittest.mock import AsyncMock
@@ -58,9 +59,10 @@ class DiscoveryTest(unittest.IsolatedAsyncioTestCase):
     client.get.return_value = Response({'protocol': 1, 'config': value, 'receiver_device': 'new'})
     result = await discover(client, original)
     self.assertIn('device_id=old', client.get.call_args.args[0])
-    self.assertEqual((result['device'], result['state_device'], result['receiver_device']), ('new', 'old', 'new'))
+    receipt = hashlib.sha256(b'https://ha.exampleold').hexdigest()[:16]
+    self.assertEqual((result['device'], result['receipt_id'], result['receiver_device']), ('new', receipt, 'new'))
     self.assertTrue(validate_config(result).endswith('/terminal/new'))
-    self.assertEqual((await discover(client, {**original, 'device': 'new', 'state_device': 'old'}))['state_device'], 'old')
+    self.assertEqual((await discover(client, {**original, 'device': 'new', 'receipt_id': receipt}))['receipt_id'], receipt)
     remote = AsyncMock()
     module = 'openpilot.selfdrive.carrot.ha.terminal'
     with patch(module + '.asyncio.sleep', new=AsyncMock()):

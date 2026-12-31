@@ -169,7 +169,7 @@ async def run(resolved, root=Path('/data/media/0/realdata'), state_root=Path('/d
   state_root.mkdir(parents=True, exist_ok=True)
   working = state_root / 'transfer'
   working.mkdir(exist_ok=True)
-  identity = hashlib.sha256((resolved['ha_url'] + resolved.get('state_device', resolved['device'])).encode()).hexdigest()[:16]
+  identity = resolved.get('receipt_id') or hashlib.sha256((resolved['ha_url'] + resolved['device']).encode()).hexdigest()[:16]
   receipt = state_root / (identity + '.json')
   try:
     done = json.loads(receipt.read_text()) if receipt.exists() else {}
