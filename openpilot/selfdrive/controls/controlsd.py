@@ -71,7 +71,7 @@ class Controls:
 
     self.sm = messaging.SubMaster(['liveDelay', 'liveParameters', 'liveTorqueParameters', 'modelV2', 'selfdriveState',
                                    'liveCalibration', 'livePose', 'longitudinalPlan', 'carState', 'carOutput',
-                                   'carrotMan', 'lateralPlan', 'radarState',
+                                   'carrotMan', 'id4ClusterLimits', 'lateralPlan', 'radarState',
                                    'driverMonitoringState', 'onroadEvents', 'driverAssistance'], poll='selfdriveState')
     self.pm = messaging.PubMaster(['carControl', 'controlsState'])
     self.lat_err_frames = 0
@@ -362,10 +362,11 @@ class Controls:
     # (tjddyd0130/opendbc meb-cluster-tmap 검증 표시 체계: 카메라 > 커브 > 교차로)
     if self.is_vw_meb:
       carrot_man = self.sm['carrotMan']
-      # 단속카메라/구간단속 (방지턱 22는 계기판 미표시 - 제한속도 표지로 오인됨)
-      navi_speed_limit = 0
-      if carrot_man.xSpdType >= 0 and carrot_man.xSpdType != 22 and carrot_man.xSpdLimit > 0:
-        navi_speed_limit = int(carrot_man.xSpdLimit)
+      # Information-only external road/enforcement signs, independent of speed-control selection.
+      signs = self.sm['id4ClusterLimits']
+      navigation_valid = (self.sm.alive['carrotMan'] and self.sm.valid['carrotMan'] and
+                          self.sm.alive['id4ClusterLimits'] and self.sm.valid['id4ClusterLimits'])
+      navi_speed_limit = int(signs.enforcementKph) if navigation_valid else 0
       hudControl.naviSpeedLimit = navi_speed_limit
       # 커브 / 교차로 / 분기·출구 / 로터리 / 병목 / 정체 (실차 스캔으로 확정된 이벤트 지도 기반)
       navi_event_type = 0

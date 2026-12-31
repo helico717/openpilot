@@ -260,10 +260,9 @@ class CarrotMan:
       'selfdriveState', 'carControl', 'navRouteNavd', self.gps_location_service,
       'navInstruction', 'carrotNavi',
     ])
-    self.pm = messaging.PubMaster(['carrotMan', "navRoute", "navInstructionCarrot"])
+    self.pm = messaging.PubMaster(['carrotMan', 'id4ClusterLimits', "navRoute", "navInstructionCarrot"])
 
-    from openpilot.selfdrive.carrot.id4_cluster_signs import with_cluster_signs
-    self.carrot_serv = with_cluster_signs(CarrotServ)()
+    self.carrot_serv = CarrotServ()
 
     self.broadcast_ip = self.get_broadcast_address()
     self.broadcast_port = 7705

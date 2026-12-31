@@ -5,7 +5,6 @@ from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.lateral import apply_std_curvature_limits
 from opendbc.car.volkswagen import mqbcan, pqcan, mebcan
-from opendbc.car.volkswagen.navi_signs import read_navi_signs
 from opendbc.car.volkswagen.values import CANBUS, CAR, CarControllerParams, VolkswagenFlags
 
 VisualAlert = structs.CarControl.HUDControl.VisualAlert
@@ -47,6 +46,7 @@ class CarController(CarControllerBase):
     self.navi_event_last = 0
     self.navi_banner_frames = 0
     # 도로제한속도: 제한값이 바뀔 때만 "인식됨" 배너 후 km/h 아이콘 유지
+    self.id4_road_limit_kph = 0
     self.road_limit_last = 0
     self.road_banner_frames = 0
     self.acc_display_probe = None
@@ -281,10 +281,8 @@ class CarController(CarControllerBase):
         event_speed_kph = 0
         # 단속 예고는 정보 표시이므로 ACC 활성화 여부와 분리한다.
         # ACC 상태/제어 요청은 그대로 유지하고 전방 이벤트와 제한값만 보낸다.
-        # hud_control.naviSpeedLimit follows speed-control selection, so read the original signs instead.
-        road_limit_kph, enforcement_kph = read_navi_signs()
-        if enforcement_kph > 0:
-          speed_limit = enforcement_kph * CV.KPH_TO_MS
+        if hud_control.naviSpeedLimit > 0:
+          speed_limit = hud_control.naviSpeedLimit * CV.KPH_TO_MS
           acc_event = 4  # 표지판 + "전방"
         elif acc_hud_status in (3, 4):  # 나머지 제어 이벤트는 ACTIVE / OVERRIDE 에서만 표시
           if hud_control.naviEventType == 1 and hud_control.naviEventSpeed != 0:  # 커브 (부호=방향)
@@ -338,6 +336,7 @@ class CarController(CarControllerBase):
 
         # Track changes even when a camera/turn banner occupies the only event slot.
         # Count the lifetime in HUD frames; never replay an old hidden road change later.
+        road_limit_kph = getattr(self, "id4_road_limit_kph", 0)
         if road_limit_kph <= 0:
           self.road_limit_last = 0
           self.road_banner_frames = 0

@@ -86,7 +86,7 @@ def card_submaster() -> messaging.SubMaster:
   try:
     return messaging.SubMaster(['pandaStates', 'carControl', 'onroadEvents', 'carrotMan', 'longitudinalPlan',
                                 'radarState', 'modelV2', 'drivingModelData', 'xiaogeVision',
-                                'liveParameters', 'livePose', 'selfdriveState', 'lateralPlan'], inline_recv=True)
+                                'liveParameters', 'livePose', 'selfdriveState', 'lateralPlan', 'id4ClusterLimits'], inline_recv=True)
   finally:
     if not inherited:
       os.environ.pop("MSGQ_PREALLOC", None)
@@ -516,6 +516,10 @@ class Car:
           model=model_v2 if kick_valid else None, lateral_active=CC.latActive)
         self.CI.CC.kick_request_id = self.kick_output.request_id
         self.apply_timing.mark('apply_kick_request')
+      if self.CP.brand == 'volkswagen':
+        limits_valid = (self.sm.alive['carrotMan'] and self.sm.valid['carrotMan'] and
+                        self.sm.alive['id4ClusterLimits'] and self.sm.valid['id4ClusterLimits'])
+        self.CI.CC.id4_road_limit_kph = int(self.sm['id4ClusterLimits'].roadLimitKph) if limits_valid else 0
       self.last_actuators_output, can_sends = self.CI.apply(CC, now_nanos, model_v2, radar_state)
       self.apply_timing.mark('apply_ci')
       can_sends = self.kick_output.isolate(can_sends, model_v2, time.monotonic())

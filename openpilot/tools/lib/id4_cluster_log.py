@@ -27,12 +27,13 @@ def legacy_schema():
   return capnp.load(str(Path(__file__).with_name("legacy_id4_cluster.capnp"))).LegacyCarrotMan
 
 
-def upgrade_legacy_carrot(event, event_schema):
+def split_legacy_carrot(event, event_schema):
   with legacy_schema().from_bytes(event.carrotMan.as_builder().to_bytes()) as legacy:
     fields = legacy.to_dict()
-  # The display-only limits have no upstream field; read the retired schema directly when they are needed.
-  del fields["clusterRoadLimitKph"], fields["clusterEnforcementKph"]
-  return event_schema.new_message(carrotMan=fields, logMonoTime=event.logMonoTime, valid=event.valid).as_reader()
+  limits = {"roadLimitKph": fields.pop("clusterRoadLimitKph"), "enforcementKph": fields.pop("clusterEnforcementKph")}
+  header = {"logMonoTime": event.logMonoTime, "valid": event.valid}
+  return (event_schema.new_message(carrotMan=fields, **header).as_reader(),
+          event_schema.new_message(id4ClusterLimits=limits, **header).as_reader())
 
 
 def migrate_segment(events, event_schema):
@@ -41,4 +42,10 @@ def migrate_segment(events, event_schema):
   if init is None or init.initData.gitCommit not in LEGACY_COMMITS:
     return events
 
-  return [upgrade_legacy_carrot(event, event_schema) if event._has("carrotMan") else event for event in events]
+  migrated = []
+  for event in events:
+    if event._has("carrotMan"):
+      migrated.extend(split_legacy_carrot(event, event_schema))
+    else:
+      migrated.append(event)
+  return migrated

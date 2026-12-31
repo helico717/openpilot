@@ -1,7 +1,7 @@
 """Desktop regression: execute production HUD logic without native CAN/cereal bindings.
 
-Only imports/hardware initialization are replaced; controller update and HUD packer values
-execute from the actual production AST.
+Only imports/hardware initialization are replaced; controller update, HUD packer values,
+and controls navigation forwarding execute from the actual production AST.
 """
 import ast
 from pathlib import Path
@@ -39,8 +39,7 @@ class Packer:
 
 
 def controller_frame(enabled=False, available=True, override=False, fault=False,
-                     camera=60, event_type=0, event_speed=0, hold=False, own_long=True, road=0, controller=None,
-                     upstream_limit=0):
+                     camera=60, event_type=0, event_speed=0, hold=False, own_long=True, road=0, controller=None):
   c = controller or CONTROLLER.__new__(CONTROLLER)
   c.CP = NS(flags=FLAGS.MEB, openpilotLongitudinalControl=own_long, pcmCruise=False)
   c.CCP = NS(STEER_STEP=100, ACC_CONTROL_STEP=100, LDW_STEP=100, ACC_HUD_STEP=6)
@@ -52,15 +51,56 @@ def controller_frame(enabled=False, available=True, override=False, fault=False,
     c.navi_event_last = c.navi_banner_frames = c.road_limit_last = c.road_banner_frames = 0
   c.lead_limit_disp = False
   c.lead_limit_cnt = 0
-  CONTROLLER.update.__globals__["read_navi_signs"] = lambda: (road, camera)
+  c.id4_road_limit_kph = road
   hud = NS(setSpeed=80 / 3.6, leadDistance=0, leadVisible=False, leadDistanceBars=2,
-           naviSpeedLimit=upstream_limit, naviEventType=event_type, naviEventSpeed=event_speed, leadLimiting=False)
+           naviSpeedLimit=camera, naviEventType=event_type, naviEventSpeed=event_speed, leadLimiting=False)
   cc = NS(enabled=enabled, latActive=False, hudControl=hud, cruiseControl=NS(override=override),
           actuators=NS(as_builder=lambda: NS()))
   cs = NS(out=NS(gasPressed=False, accFaulted=fault, cruiseState=NS(available=available), vEgo=20, gearShifter="drive"),
           esp_hold_confirmation=hold, gra_stock_values={"COUNTER": 0})
   _, messages = c.update(cc, cs, 0)
   return [values for name, _, values in messages if name == "MEB_ACC_01"]
+
+
+def forwarded_camera(alive=True, valid=True, active=2, kind=1, speed=60, return_hud=False, signs_alive=True, signs_valid=True):
+  path = ROOT / "openpilot/selfdrive/controls/controlsd.py"
+  tree = ast.parse(path.read_text(encoding="utf-8"))
+  cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Controls")
+  method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "publish")
+  block = next(n for n in method.body if isinstance(n, ast.If) and isinstance(n.test, ast.Attribute)
+               and n.test.attr == "is_vw_meb" and any(isinstance(x, ast.Assign) and
+               any(isinstance(t, ast.Name) and t.id == "carrot_man" for t in x.targets) for x in n.body))
+  # Execute the real forwarding prefix through naviSpeedLimit assignment.
+  end = next(i for i, n in enumerate(block.body) if isinstance(n, ast.Assign) and
+             any(isinstance(t, ast.Attribute) and t.attr == "naviSpeedLimit" for t in n.targets))
+  module = ast.Module(body=block.body[:end + 1], type_ignores=[])
+  class SM(dict):
+    pass
+  sm = SM(carrotMan=NS(activeCarrot=active, xSpdType=kind, xSpdLimit=speed),
+          id4ClusterLimits=NS(roadLimitKph=60, enforcementKph=speed if active >= 2 and kind >= 0 and kind != 22 else 0))
+  sm.alive = {"carrotMan": alive, "id4ClusterLimits": signs_alive}
+  sm.valid = {"carrotMan": valid, "id4ClusterLimits": signs_valid}
+  hud = NS()
+  exec(compile(module, str(path), "exec"), {"self": NS(sm=sm), "hudControl": hud})
+  return hud if return_hud else hud.naviSpeedLimit
+
+
+def forwarded_card_road_limit(alive=True, valid=True, road=60, signs_alive=True, signs_valid=True):
+  path = ROOT / "openpilot/selfdrive/car/card.py"
+  tree = ast.parse(path.read_text(encoding="utf-8"))
+  cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Car")
+  method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "controls_update")
+  block = next(n for n in ast.walk(method) if isinstance(n, ast.If) and isinstance(n.test, ast.Compare)
+               and any(isinstance(c, ast.Constant) and c.value == "volkswagen" for c in n.test.comparators))
+  module = ast.Module(body=[block], type_ignores=[])
+  class SM(dict):
+    pass
+  sm = SM(carrotMan=NS(), id4ClusterLimits=NS(roadLimitKph=road))
+  sm.alive = {"carrotMan": alive, "id4ClusterLimits": signs_alive}
+  sm.valid = {"carrotMan": valid, "id4ClusterLimits": signs_valid}
+  cc = NS(id4_road_limit_kph=-1)
+  exec(compile(module, str(path), "exec"), {"self": NS(CP=NS(brand="volkswagen"), sm=sm, CI=NS(CC=cc))})
+  return cc.id4_road_limit_kph
 
 
 class TestId4NavigationHud(unittest.TestCase):
@@ -99,11 +139,13 @@ class TestId4NavigationHud(unittest.TestCase):
   def test_stock_longitudinal_hud_is_not_taken_over(self):
     self.assertEqual(controller_frame(own_long=False), [])
 
-  def test_upstream_speed_control_candidate_is_not_shown_as_a_sign(self):
-    # Upstream controlsd forwards its scaled control candidate, including bumps.
-    v = controller_frame(camera=0, upstream_limit=30)[0]
-    self.assertEqual((v["ACC_Events"], v["ACC_Tempolimit"]), (0, 0))
-    self.assertEqual(controller_frame(camera=60, upstream_limit=30)[0]["ACC_Tempolimit"], 13)
+  def test_fresh_navigation_only_and_bump_excluded(self):
+    self.assertEqual(forwarded_camera(), 60)
+    self.assertEqual(forwarded_camera(kind=4), 60)  # section control
+    for args in ({"alive": False}, {"valid": False}, {"active": 0}, {"active": 1},
+                 {"kind": -1}, {"kind": 22}, {"speed": 0}):
+      with self.subTest(args=args):
+        self.assertEqual(forwarded_camera(**args), 0)
 
 
 if __name__ == "__main__":
