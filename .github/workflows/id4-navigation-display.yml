@@ -5,10 +5,12 @@ on:
     paths:
       - 'opendbc_repo/opendbc/car/volkswagen/**'
       - 'opendbc_repo/opendbc/car/car.capnp'
-      - 'openpilot/cereal/custom.capnp'
+      - 'openpilot/cereal/**'
       - 'openpilot/selfdrive/carrot/navigation_hud.py'
+      - 'openpilot/selfdrive/carrot/id4_cluster_signs.py'
       - 'openpilot/selfdrive/carrot/carrot_serv.py'
-      - 'openpilot/selfdrive/controls/controlsd.py'
+      - 'openpilot/selfdrive/carrot/carrot_man.py'
+      - 'openpilot/tools/lib/id4_cluster_log.py'
       - 'tools/test_id4_*.py'
       - '.github/workflows/id4-navigation-display.yml'
   workflow_dispatch:
@@ -28,3 +30,5 @@ jobs:
           python tools/test_id4_navigation_hud.py
           python tools/test_id4_speed_notices.py
           python tools/test_id4_speed_notices_native.py
+          PYTHONPATH=.:opendbc_repo python opendbc_repo/opendbc/car/volkswagen/tests/test_idlight_probe.py
+          PYTHONPATH=.:opendbc_repo python opendbc_repo/opendbc/car/volkswagen/tests/test_meb_lead_type.py

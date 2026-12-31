@@ -16,7 +16,7 @@ except ImportError:
   sys.modules[shim.__name__] = shim
 
 from openpilot.cereal import car, custom, log
-from openpilot.tools.lib.id4_cluster_log import legacy_schema, migrate_segment, split_legacy_carrot
+from openpilot.tools.lib.id4_cluster_log import legacy_schema, migrate_segment, upgrade_legacy_carrot
 from opendbc.can.packer import CANPacker
 from opendbc.can.parser import get_raw_value
 from opendbc.car.volkswagen.acc_display_probe import AccDisplayProbe, PROFILES, write_json
@@ -25,24 +25,21 @@ import test_id4_navigation_hud as base
 
 class TestEncoding(unittest.TestCase):
   def test_schema_roundtrip(self):
-    source = custom.Id4ClusterLimits.new_message(roadLimitKph=60, enforcementKph=50)
-    with custom.Id4ClusterLimits.from_bytes(source.to_bytes()) as restored:
-      self.assertEqual((restored.roadLimitKph, restored.enforcementKph), (60, 50))
+    # The signs no longer need a schema; the fork must not own any upstream event slot.
+    self.assertNotIn("id4ClusterLimits", log.Event.schema.fields)
     control = car.CarControl.new_message()
     control.hudControl.signalStopObject = True
     with car.CarControl.from_bytes(control.to_bytes()) as restored:
       self.assertTrue(restored.hudControl.signalStopObject)
     self.assertNotIn("roadSpeedLimit", car.CarControl.HUDControl.schema.fields)
 
-  def test_legacy_carrot_log_split(self):
+  def test_legacy_carrot_log_upgrade(self):
     old = legacy_schema().new_message(clusterRoadLimitKph=60, clusterEnforcementKph=50, activeCarrot=2)
     # Interpret the retired wire bytes exactly as a current Event reader would.
     with custom.CarrotMan.from_bytes(old.to_bytes()) as raw:
       event = types.SimpleNamespace(carrotMan=raw, logMonoTime=1234, valid=False)
-      carrot, signs = split_legacy_carrot(event, log.Event)
-    self.assertEqual((carrot.carrotMan.activeCarrot, signs.id4ClusterLimits.roadLimitKph,
-                      signs.id4ClusterLimits.enforcementKph), (2, 60, 50))
-    self.assertEqual((carrot.logMonoTime, signs.logMonoTime, carrot.valid, signs.valid), (1234, 1234, False, False))
+      carrot = upgrade_legacy_carrot(event, log.Event)
+    self.assertEqual((carrot.carrotMan.activeCarrot, carrot.logMonoTime, carrot.valid), (2, 1234, False))
     if 'vehicleNaviCurveCurrentSpeed' in custom.CarrotMan.schema.fields:
       self.assertEqual(carrot.carrotMan.vehicleNaviCurveCurrentSpeed, 0)
       self.assertFalse(carrot.carrotMan.vehicleNaviCurveIsRamp)
@@ -53,10 +50,9 @@ class TestEncoding(unittest.TestCase):
       record = log.Event.new_message(carrotMan=payload, logMonoTime=500).to_bytes()
     init = log.Event.new_message(initData={"gitCommit": "9de3e06c08dd062534bed3e8e37fa8b68f293ee5"})
     events = list(log.Event.read_multiple_bytes(record + init.to_bytes()))
-    carrot, limits, metadata = migrate_segment(events, log.Event)
+    carrot, metadata = migrate_segment(events, log.Event)
     self.assertEqual(metadata.which(), "initData")
     self.assertEqual((carrot.carrotMan.vehicleNaviCurveCurrentSpeed, carrot.carrotMan.vehicleNaviCurveIsRamp), (0, False))
-    self.assertEqual((limits.id4ClusterLimits.roadLimitKph, limits.id4ClusterLimits.enforcementKph), (60, 50))
 
     init.initData.gitCommit = "898e797bb72b2d700a329b09ccf37e0a9500725e"
     modern = log.Event.new_message(carrotMan={"vehicleNaviCurveCurrentSpeed": 45, "vehicleNaviCurveIsRamp": True})

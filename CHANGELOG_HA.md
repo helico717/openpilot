@@ -1,4 +1,12 @@
-﻿## 2026-12-30 — Allow the HA terminal while the car is on and standing in P
+﻿## 2026-12-31 — Isolate the ID.4 speed signs from upstream files
+
+- Requested by the user: upstream sync kept stopping and needed a manual merge. Apart from `CHANGELOG.md`, every source conflict in the syncs since 2026-10-01 came from the `id4ClusterLimits` lines in `card.py`, `carrot_serv.py`, `custom.capnp` and `log.capnp`.
+- Those files, `services.py`, `controlsd.py` and `car.capnp` are identical to upstream again. The fork code is now in `carrot/id4_cluster_signs.py` and `volkswagen/navi_signs.py`, with a two-line hook in `carrot_man.py`. The `id4ClusterLimits` message is retired; the signs pass through `/dev/shm/carrot-id4-signs.json`.
+- Display rules are unchanged. The signs now expire after 0.5 s and no longer appear in rlogs. For the 13 legacy revisions LogReader still repairs `carrotMan`, but it no longer emits separate limit messages.
+- Replaying the four stopped merges with the new layout leaves no conflict except the `CHANGELOG.md` one of 2026-12-28, which was already removed by keeping fork notes in this file. Conflicts in other fork-edited files (`AGENTS.md`, Volkswagen, `pandad.cc`, `process_config.py`, `logreader.py`, the `carrot_man.py` hook) remain possible.
+- Old and new sign decisions were identical over 223,251 random input steps. Desktop suites: 21 passed. Schema, DBC and Volkswagen tests need `pycapnp` and run in the ID4 navigation display CI. Not verified in the car.
+
+## 2026-12-30 — Allow the HA terminal while the car is on and standing in P
 
 - Requested by the user: the terminal was refused in P because the car being on puts the device in onroad mode.
 - The collector, which runs in the same process, passes its fresh and valid gear and speed to `ha/terminal_onroad.py`. The terminal is allowed in P at no more than 0.1 m/s; missing, invalid or older than 4 s values refuse it. No new vehicle message subscriber. The manual opt-in is unchanged.
