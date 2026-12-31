@@ -27,8 +27,31 @@ FORMAT = 1
 SEGMENT_S = 60
 PT_HZ = 5
 FRAME_NS = 50_000_000  # qcamera is 20 fps
-PT_COLUMNS = ('t', 'power_kw', 'gear', 'hv_voltage', 'pedal_pct', 'brake_pct', 'soc', 'batt_c', 'batt_min_c',
-              'batt_max_c', 'lat_g', 'lon_g', 'cell_mv', 'aux_kw', 'outside_c')
+BASE_COLUMNS = ('t', 'power_kw', 'gear', 'hv_voltage', 'pedal_pct', 'brake_pct', 'soc', 'batt_c', 'batt_min_c',
+                'batt_max_c', 'lat_g', 'lon_g', 'cell_mv', 'aux_kw', 'outside_c')
+# Values of the replay's nerd mode, receive-only: (address, bus): (column, start bit, bits, factor, offset, digits,
+# highest valid raw value, sign bit). A sign bit that is not set makes the value negative: right is positive.
+DETAIL = {
+  (0xA7, 1): (('torque_nm', 22, 10, 1, -509, 0, 1021, None),),
+  (0xFC, 0): tuple((f'wheel_{w}_kph', 64 + 16 * i, 16, .0075, 0, 2, 65532, None) for i, w in enumerate(('rl', 'rr', 'fl', 'fr'))) +
+             tuple((f'brake_{w}', 152 + 8 * i, 8, 1, 0, 0, 253, None) for i, w in enumerate(('rl', 'rr', 'fl', 'fr'))),
+  (0x86, 0): (('steer_rate', 31, 9, 5, 0, 0, 509, 30),),
+  (0x9F, 0): (('steer_torque_nm', 40, 10, .01, 0, 2, 1021, 55),),
+  (0x102, 0): (('yaw_dps', 40, 14, .01, 0, 2, 16381, 54), ('lat_ms2', 16, 8, -.15, 18.9, 2, 253, None),
+               ('lon_ms2', 24, 10, .03125, -16, 2, 1021, None)),  # the longitudinal value includes the road slope
+  (0x65F, 1): (('mass_kg', 48, 8, 32, 0, 0, 253, None), ('slope_pct', 56, 8, .8, -101.6, 1, 253, None)),
+  (0xFD, 0): (('abs', 56, 1, 1, 0, 0, 1, None), ('asr', 57, 1, 1, 0, 0, 1, None)),
+  (0xCF, 1): (('current_a', 24, 15, .1, -1630, 1, 32765, None),),  # + while charging
+  (0x12DD54D0, 1): (('discharge_limit_kw', 38, 13, .1, 0, 1, 8189, None), ('charge_limit_kw', 51, 13, .1, 0, 1, 8189, None)),
+  (0x12DD54D1, 1): (('bms_kwh', 48, 16, .005, 0, 2, 65533, None), ('bms_soc', 17, 11, .05, 0, 1, 2045, None)),
+  (0x1A555550, 1): (('bms_max_kwh', 40, 13, .04, 0, 2, 8189, None), ('insulation_kohm', 17, 12, 5, 0, 0, 4093, None),
+                    ('balancing', 14, 2, 1, 0, 0, 3, None)),
+  (0x1A555551, 1): (('coolant_target_c', 48, 8, .5, -40, 1, 253, None), ('coolant_return_c', 56, 8, .5, -40, 1, 253, None),
+                    ('pump1_pct', 16, 4, 10, 0, 0, 12, None), ('pump2_pct', 20, 4, 10, 0, 0, 12, None)),
+}
+DETAIL_COLUMNS = tuple(signal[0] for signals in DETAIL.values() for signal in signals)
+PT_COLUMNS = BASE_COLUMNS + DETAIL_COLUMNS  # new ones go last: older pages read the first columns by position
+DETAIL_HOLD_S = 5
 GEARS = {'park': 'P', 'drive': 'D', 'neutral': 'N', 'reverse': 'R', 'sport': 'S', 'brake': 'B', 'eco': 'E'}
 # The latest message of each is held and read only when a row is written.
 HELD = frozenset(('carState', 'carControl', 'selfdriveState', 'radarState', 'liveCalibration',
@@ -140,6 +163,8 @@ class Vehicle:
   def __init__(self):
     self.voltage = self.energy = self.temp = self.low = self.high = self.cell = None
     self.aux = self.outside = self.pedal = None
+    self.brake_mode = False  # selector in B
+    self.latest = {}  # DETAIL messages, decoded only when a row is written
     self.power_sum = 0.
     self.power_count = 0
 
@@ -182,6 +207,26 @@ class Vehicle:
     if bus == 0 and len(data) >= 3:  # Motor_51.Accel_Pedal_Pressure
       self.pedal = min(100., (int.from_bytes(data[:3], 'little') >> 12 & 0x1ff) * .4)
 
+  def selector(self, data, bus):
+    if bus == 0 and len(data) == 8:  # Gateway_73.GE_Fahrstufe: 8 is D, 9 is B; openpilot reads both as drive
+      self.brake_mode = data[5] & 0xf == 9
+
+  def detail(self, at):
+    row = []
+    for key, signals in DETAIL.items():
+      seen, data = self.latest.get(key, (None, b''))
+      raw = int.from_bytes(data, 'little') if seen is not None and at - seen < DETAIL_HOLD_S else None
+      for _, start, width, factor, offset, digits, highest, sign in signals:
+        value = raw >> start & (1 << width) - 1 if raw is not None and len(data) * 8 >= start + width else None
+        if value is None or value > highest:
+          row.append(None)
+          continue
+        value = value * factor + offset
+        if sign is not None and not raw >> sign & 1:
+          value = -value
+        row.append(round(value, digits) + 0. if digits else round(value))  # + 0. turns -0.0 into 0.0
+    return row
+
   def power(self):
     value = self.power_sum / self.power_count if self.power_count else None
     self.power_sum, self.power_count = 0., 0
@@ -189,7 +234,8 @@ class Vehicle:
 
 
 FRAMES = {0xCF: Vehicle.bms, 0x65F: Vehicle.energy_content, 0x1A555551: Vehicle.temperature, 0x16A954A6: Vehicle.cells,
-          0x5AC: Vehicle.auxiliary, 0x5E1: Vehicle.ambient, 0x10B: Vehicle.accelerator}
+          0x5AC: Vehicle.auxiliary, 0x5E1: Vehicle.ambient, 0x10B: Vehicle.accelerator, 0x3DC: Vehicle.selector}
+WANTED = frozenset(FRAMES) | {address for address, _ in DETAIL}
 
 
 def vehicle_row(at, vehicle, state):
@@ -199,10 +245,19 @@ def vehicle_row(at, vehicle, state):
   pose = state.get('livePose')
   yaw = pose.angularVelocityDevice.z if pose is not None else 0.
   soc = min(100., vehicle.energy / CLUSTER_WH_PER_PERCENT) if vehicle.energy is not None else None
-  return [at, number(vehicle.power(), 1), GEARS.get(str(car.gearShifter)), number(vehicle.voltage, 1),
+  gear = GEARS.get(str(car.gearShifter))
+  return [at, number(vehicle.power(), 1), 'B' if gear == 'D' and vehicle.brake_mode else gear, number(vehicle.voltage, 1),
           number(vehicle.pedal, 0), number(car.brake, 1), number(soc, 1), number(vehicle.temp, 1),
           number(vehicle.low, 1), number(vehicle.high, 1), number(car.vEgo * yaw / 9.81), number(car.aEgo / 9.81),
-          number(vehicle.cell, 0), number(vehicle.aux), number(vehicle.outside, 1)]
+          number(vehicle.cell, 0), number(vehicle.aux), number(vehicle.outside, 1)] + vehicle.detail(at)
+
+
+def fill_start(rows):
+  """Slow messages first arrive a little after the segment starts: use their first value until then."""
+  for column in range(len(BASE_COLUMNS), len(PT_COLUMNS)):
+    first = next((i for i, row in enumerate(rows[:DETAIL_HOLD_S * PT_HZ + 1]) if row[column] is not None), 0)
+    for row in rows[:first]:
+      row[column] = rows[first][column]
 
 
 def lead(value):
@@ -278,9 +333,14 @@ def extract(events, watch=iter):
       rows.append(vehicle_row(round(len(rows) / PT_HZ, 1), vehicle, state))
     if service == 'can':
       for frame in data:
-        handler = FRAMES.get(frame.address)
-        if handler is not None:
-          handler(vehicle, bytes(frame.dat), frame.src)
+        address = frame.address
+        if address not in WANTED:  # most frames; reading more of them costs the most time here
+          continue
+        payload, bus = bytes(frame.dat), frame.src
+        if address in FRAMES:
+          FRAMES[address](vehicle, payload, bus)
+        if (address, bus) in DETAIL:
+          vehicle.latest[address, bus] = (at, payload)
     elif service in HELD:
       state[service] = data
     elif service == 'gpsLocationExternal':
@@ -294,6 +354,7 @@ def extract(events, watch=iter):
   if not hud:
     raise ValueError('No model frames match the video')
   hud.sort(key=lambda row: row[0])
+  fill_start(rows)
   info = {'format': FORMAT, 'started_ms': round((zero + wall) / 1e6) if wall is not None else None,
           'route': route}
   return hud, {'hz': PT_HZ, 'cols': PT_COLUMNS, 'rows': rows}, info

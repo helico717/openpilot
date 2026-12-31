@@ -89,6 +89,7 @@ class ReplayExtractTest(unittest.TestCase):
            frame(0x5E1, bits((0, 117))), frame(0x1A555551, bits((40, 99))), frame(0x10B, bits((12, 50), size=32), 0)]
     _, vehicle, _ = replay.extract(log(can=can))
     row = dict(zip(vehicle['cols'], vehicle['rows'][1], strict=True))
+    row = {key: row[key] for key in replay.BASE_COLUMNS}
     self.assertEqual(row, {'t': .2, 'power_kw': 10.5, 'gear': 'D', 'hv_voltage': 350., 'pedal_pct': 20, 'brake_pct': 0., 'soc': 50.,
                            'batt_c': 9.5, 'batt_min_c': None, 'batt_max_c': None, 'lat_g': 0., 'lon_g': .1, 'cell_mv': None,
                            'aux_kw': 2., 'outside_c': 8.5})
@@ -101,6 +102,39 @@ class ReplayExtractTest(unittest.TestCase):
     row = dict(zip(vehicle['cols'], vehicle['rows'][1], strict=True))
     for key in ('power_kw', 'hv_voltage', 'pedal_pct', 'soc', 'batt_c', 'aux_kw', 'outside_c'):
       self.assertIsNone(row[key], key)
+
+  def test_detail_signals_scale_and_sign(self):
+    can = [frame(0xA7, bits((22, 535))), frame(0xFC, bits((64, 13333), (168, 12), size=32), 0), frame(0x86, bits((31, 4), (30, 1)), 0),
+           frame(0x9F, bits((40, 19)), 0), frame(0x102, bits((40, 50), (54, 1), (16, 125), (24, 516)), 0),
+           frame(0x65F, bits((48, 75), (56, 129))), frame(0xFD, bits((56, 1)), 0), frame(0xCF, bms(-20, 350)),
+           frame(0x12DD54D0, bits((38, 2327), (51, 1438))), frame(0x12DD54D1, bits((48, 9964), (17, 1396))),
+           frame(0x1A555550, bits((40, 1727), (17, 864), (14, 2))), frame(0x1A555551, bits((48, 124), (56, 110), (16, 1)))]
+    _, vehicle, _ = replay.extract(log(can=can))
+    row = dict(zip(vehicle['cols'], vehicle['rows'][1], strict=True))
+    self.assertEqual({key: row[key] for key in replay.DETAIL_COLUMNS}, {
+      'torque_nm': 26, 'wheel_rl_kph': 100., 'wheel_rr_kph': 0., 'wheel_fl_kph': 0., 'wheel_fr_kph': 0., 'brake_rl': 0, 'brake_rr': 0,
+      'brake_fl': 12, 'brake_fr': 0, 'steer_rate': 20, 'steer_torque_nm': -.19, 'yaw_dps': .5, 'lat_ms2': .15, 'lon_ms2': .12,
+      'mass_kg': 2400, 'slope_pct': 1.6, 'abs': 1, 'asr': 0, 'current_a': -20., 'discharge_limit_kw': 232.7, 'charge_limit_kw': 143.8,
+      'bms_kwh': 49.82, 'bms_soc': 69.8, 'bms_max_kwh': 69.08, 'insulation_kohm': 4320, 'balancing': 2, 'coolant_target_c': 22.,
+      'coolant_return_c': 15., 'pump1_pct': 10, 'pump2_pct': 0})
+    self.assertEqual(vehicle['rows'][0][15:], vehicle['rows'][1][15:])  # filled back to the start
+
+  def test_detail_ignores_error_codes_short_frames_other_buses_and_old_values(self):
+    can = [frame(0xA7, bits((22, 1022))), frame(0xFC, bits((64, 100), size=32)), frame(0xFC, bits((64, 65535), (152, 254), size=32), 0), frame(0x12DD54D0, bits((38, 8190), (51, 8191))),
+           frame(0x1A555551, bits((48, 254), (56, 255), (16, 13), (20, 15)))]
+    _, vehicle, _ = replay.extract(log(can=can))
+    row = dict(zip(vehicle['cols'], vehicle['rows'][1], strict=True))
+    for key in ('torque_nm', 'wheel_rl_kph', 'brake_rl', 'discharge_limit_kw', 'charge_limit_kw', 'coolant_target_c', 'coolant_return_c', 'pump1_pct', 'pump2_pct'):
+      self.assertIsNone(row[key], key)
+    reading = replay.Vehicle()
+    reading.latest[(0xA7, 1)] = (1., bits((22, 535)))
+    self.assertEqual(reading.detail(5.9)[0], 26)
+    self.assertIsNone(reading.detail(6.)[0])
+
+  def test_selector_b_is_told_apart_from_d_only_while_driving(self):
+    gear = lambda raw, shifter='drive', bus=0: replay.extract([e for e in log(can=[frame(0x3DC, bits((40, raw)), bus)]) if e[0] != 'carState'] +
+                                                               [('carState', ZERO, car(gearShifter=Enum(shifter)))])[1]['rows'][1][2]
+    self.assertEqual([gear(8), gear(9), gear(9, bus=2), gear(9, 'park')], ['D', 'B', 'D', 'P'])
 
   def test_speed_bump_is_not_a_camera(self):
     sign = lambda kind: replay.camera_sign({'carrotMan': N(xSpdLimit=50, xSpdDist=200, xSpdType=kind)})
