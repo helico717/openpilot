@@ -2964,7 +2964,7 @@ struct Event {
     customReserved15 @141 :Custom.CustomReserved15;
     customReserved16 @142 :Custom.CustomReserved16;
     customReserved17 @143 :Custom.CustomReserved17;
-    id4ClusterLimits @144 :Custom.Id4ClusterLimits;
+    customReserved18 @144 :Custom.CustomReserved18;
     obdData @145 :Custom.ObdData;
 
     # *********** legacy + deprecated ***********

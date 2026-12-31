@@ -18,6 +18,15 @@ active source; initial/fallback30 is not a new road observation. Legacy decoding
 and control calculations are otherwise unchanged. Powered-off/passive/stock-long
 configurations do not gain a new CAN sender. Native rendering remains unverified.
 
+## Where the code lives (2026-12-31)
+
+`carrot/id4_cluster_signs.py` wraps the upstream `CarrotServ`, computes both signs with
+`navigation_hud.py` and writes `/dev/shm/carrot-id4-signs.json` after each `carrotMan`
+message. `volkswagen/navi_signs.py` reads it once per HUD frame and returns 0 when it is
+missing, invalid or 0.5 s old. `carrot_man.py` has the only hook. Do not add a cereal
+message, SubMaster entry or carrot_serv/card/controlsd edit for these signs: those lines
+caused the upstream sync conflicts of 2026-12-10, 12-12, 12-28 and 12-30.
+
 ## Optional parked checks (after Git update and user reboot)
 
 These use the existing ID.4 MK1 controller and ACC HUD publisher. No standalone CAN

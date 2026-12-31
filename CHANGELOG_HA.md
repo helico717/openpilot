@@ -1,7 +1,15 @@
-﻿## 2026-12-31 — Withdraw the ID.4 speed sign isolation
+﻿## 2026-12-31 — Reapply the ID.4 speed sign isolation after user approval
 
-- `aaff54a49` was pushed before the user had agreed on the approach, and it removed the road and enforcement limits from rlogs. The user asked for it to be reverted. All code is identical to `15d03d8aa` again.
-- The sync conflict causes it described still apply. The replacement design, including how the values stay in rlogs, is under discussion.
+- `aaff54a49` had been pushed before the approach was agreed and was reverted in `2c15371d2`. The user then approved it: the rlog copy of the limits is not needed, because the replay camera sign reads `carrotMan`, not `id4ClusterLimits`. The code is the same as in `aaff54a49`; its entry follows.
+- The cluster frame was identical before and after isolation in 1,680 combinations of openpilot state, camera, road limit and event. Enforcement signs are still sent with cruise off. The stock lead vehicle type code is untouched. Both need openpilot longitudinal control enabled in the settings, as before. Not verified in the car.
+
+## 2026-12-31 — Isolate the ID.4 speed signs from upstream files
+
+- Requested by the user: upstream sync kept stopping and needed a manual merge. Apart from `CHANGELOG.md`, every source conflict in the syncs since 2026-10-01 came from the `id4ClusterLimits` lines in `card.py`, `carrot_serv.py`, `custom.capnp` and `log.capnp`.
+- Those files, `services.py`, `controlsd.py` and `car.capnp` are identical to upstream again. The fork code is now in `carrot/id4_cluster_signs.py` and `volkswagen/navi_signs.py`, with a two-line hook in `carrot_man.py`. The `id4ClusterLimits` message is retired; the signs pass through `/dev/shm/carrot-id4-signs.json`.
+- Display rules are unchanged. The signs now expire after 0.5 s and no longer appear in rlogs. For the 13 legacy revisions LogReader still repairs `carrotMan`, but it no longer emits separate limit messages.
+- Replaying the four stopped merges with the new layout leaves no conflict except the `CHANGELOG.md` one of 2026-12-28, which was already removed by keeping fork notes in this file. Conflicts in other fork-edited files (`AGENTS.md`, Volkswagen, `pandad.cc`, `process_config.py`, `logreader.py`, the `carrot_man.py` hook) remain possible.
+- Old and new sign decisions were identical over 223,251 random input steps. Desktop suites: 21 passed. Schema, DBC and Volkswagen tests need `pycapnp` and run in the ID4 navigation display CI. Not verified in the car.
 
 ## 2026-12-30 — Allow the HA terminal while the car is on and standing in P
 

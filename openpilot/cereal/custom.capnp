@@ -277,9 +277,7 @@ struct CustomReserved16 @0xfc6241ed8877b611 {
 struct CustomReserved17 @0xa30662f84033036c {
 }
 
-struct Id4ClusterLimits @0xc86a3d38d13eb3ef {
-  roadLimitKph @0 :Int32;
-  enforcementKph @1 :Int32;
+struct CustomReserved18 @0xc86a3d38d13eb3ef {
 }
 
 # BLE ELM327 OBD dongle (selfdrive/carrot/obd/obdd.py, dongle picked on the Carrot Web Bluetooth page). Display/logging only, never read by controls.
