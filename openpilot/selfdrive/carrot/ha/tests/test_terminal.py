@@ -50,6 +50,23 @@ class DiscoveryTest(unittest.IsolatedAsyncioTestCase):
     client.get.return_value.status = 404
     self.assertIsNone(await discover(client, original))
 
+  async def test_follows_the_name_ha_published_and_keeps_transfer_receipts(self):
+    from unittest.mock import Mock
+    original = {'url': 'https://worker.example', 'token': 'existing-upload', 'device': 'old'}
+    value = {'ha_url': 'https://ha.example', 'terminal_token': 't' * 64, 'expires_at': time.time() * 1000 + 120000, 'device': 'new'}
+    client = Mock()
+    client.get.return_value = Response({'protocol': 1, 'config': value, 'receiver_device': 'new'})
+    result = await discover(client, original)
+    self.assertIn('device_id=old', client.get.call_args.args[0])
+    self.assertEqual((result['device'], result['state_device'], result['receiver_device']), ('new', 'old', 'new'))
+    self.assertTrue(validate_config(result).endswith('/terminal/new'))
+    self.assertEqual((await discover(client, {**original, 'device': 'new', 'state_device': 'old'}))['state_device'], 'old')
+    remote = AsyncMock()
+    module = 'openpilot.selfdrive.carrot.ha.terminal'
+    with patch(module + '.asyncio.sleep', new=AsyncMock()):
+      await watch_discovery(client, original, remote, {**result, 'device': 'old'})
+    remote.close.assert_awaited_once()
+
   async def test_revocation_closes_connection(self):
     remote = AsyncMock()
     module = 'openpilot.selfdrive.carrot.ha.terminal'

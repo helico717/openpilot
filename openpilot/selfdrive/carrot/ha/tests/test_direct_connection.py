@@ -39,6 +39,23 @@ class DirectConnectionTests(unittest.TestCase):
                     direct.configure({**self.config(), field: value}, path)
                 self.assertEqual(json.loads(path.read_text()), self.config())
 
+    def test_new_name_is_saved_once_and_other_settings_stay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'direct-connection.json'
+            self.assertFalse(direct.adopt_device('new', path))
+            self.assertFalse(path.exists())
+            direct.configure(self.config(), path)
+            self.assertFalse(direct.adopt_device('car', path))
+            self.assertTrue(direct.adopt_device('new', path))
+            saved = {**self.config(), 'device': 'new', 'state_device': 'car'}
+            self.assertEqual(json.loads(path.read_text()), saved)
+            self.assertFalse(direct.adopt_device('new', path))
+            with self.assertRaises(ValueError):
+                direct.adopt_device('../bad', path)
+            self.assertEqual(json.loads(path.read_text()), saved)
+            self.assertTrue(direct.adopt_device('car', path))
+            self.assertEqual(json.loads(path.read_text())['state_device'], 'car')
+
     def test_queue_identity_never_reuses_legacy_or_other_receiver_ids(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory)

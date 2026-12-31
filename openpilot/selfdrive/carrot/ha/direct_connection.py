@@ -90,6 +90,19 @@ def configure(config, path=PATH):
     path.with_suffix('.disabled').unlink(missing_ok=True)
 
 
+def adopt_device(device, path=PATH):
+    """Keep the name the receiver now uses. Records already queued keep theirs; the receiver accepts both."""
+    path = Path(path)
+    if not path.is_file():
+        return False
+    config = validate(json.loads(path.read_text(encoding='utf-8')))
+    if device == config['device']:
+        return False
+    # Local transfer receipts stay under the first name, so nothing is sent or skipped again.
+    configure({**config, 'device': device, 'state_device': config.get('state_device', config['device'])}, path)
+    return True
+
+
 def queue_store_path(state, namespace):
     if not isinstance(namespace, str) or not 1 <= len(namespace) <= 128:
         raise ValueError('invalid_queue_namespace')

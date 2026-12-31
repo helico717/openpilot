@@ -15,6 +15,11 @@ class CaptureTests(unittest.TestCase):
   body=json.loads(gzip.decompress(c.encode_batch('car','a'*32+'-0000000001',frames,{'charging':True})))
   self.assertEqual(body['frames'],frames);self.assertTrue(body['context']['charging'])
   self.assertIsInstance(body['unix_ns'],int);self.assertIsInstance(body['boot_ns'],int)
+ def test_batch_from_before_a_rename_changes_only_the_name(self):
+  wire=c.encode_batch('old','a'*32+'-0000000001',[[1,1,0,'00']],{'device':'old'})
+  self.assertIs(c.readdressed(wire,'old'),wire)
+  before,after=(json.loads(gzip.decompress(w)) for w in (wire,c.readdressed(wire,'new')))
+  self.assertEqual(after,{**before,'device':'new'})
  def test_disk_queue_survives_restart_and_records_overflow(self):
   with tempfile.TemporaryDirectory() as root:
    client=c.CaptureClient({'device':'car'},root,lambda:{})

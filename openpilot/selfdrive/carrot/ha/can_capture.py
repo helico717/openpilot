@@ -34,6 +34,15 @@ def encode_batch(device, key, frames, context, dropped=0):
     return wire
 
 
+def readdressed(wire, device):
+    """A batch recorded before a rename is delivered under the name HA uses now."""
+    payload = json.loads(gzip.decompress(wire))
+    if payload['device'] == device:
+        return wire
+    raw = json.dumps({**payload, 'device': device}, separators=(',', ':'), allow_nan=False).encode()
+    return gzip.compress(raw, compresslevel=1, mtime=0)
+
+
 class CaptureClient:
     def __init__(self, config, directory, context):
         self.config = config
@@ -97,7 +106,7 @@ class CaptureClient:
                 if not destination:
                     raise ValueError('HA discovery not available')
                 self.destination = destination
-                url = destination['ha_url'].rstrip('/') + '/api/carrot_ha/v1/can-capture/' + quote(self.config['device'], safe='')
+                url = destination['ha_url'].rstrip('/') + '/api/carrot_ha/v1/can-capture/' + quote(destination['device'], safe='')
                 async with client.get(url, headers={'Authorization': 'Bearer ' + destination['terminal_token']}, allow_redirects=False) as response:
                     response.raise_for_status()
                     status = await response.json()
@@ -121,8 +130,11 @@ class CaptureClient:
             try:
                 wire = await asyncio.to_thread(path.read_bytes)
                 destination = self.destination
-                url = destination['ha_url'].rstrip('/') + '/api/carrot_ha/v1/can-capture/' + quote(self.config['device'], safe='')
-                async with client.post(url, data=wire, headers={
+                body = wire
+                if destination['device'] != self.config['device'] or not path.name.startswith(self.session):
+                    body = await asyncio.to_thread(readdressed, wire, destination['device'])
+                url = destination['ha_url'].rstrip('/') + '/api/carrot_ha/v1/can-capture/' + quote(destination['device'], safe='')
+                async with client.post(url, data=body, headers={
                     'Authorization': 'Bearer ' + destination['terminal_token'],
                     'Content-Type': 'application/gzip', 'X-Can-Batch': path.name.removesuffix('.json.gz')},
                     allow_redirects=False) as response:
